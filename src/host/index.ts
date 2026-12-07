@@ -72,7 +72,20 @@ async function main(): Promise<void> {
   const botMcp = await startBotMcp(bots, VERSION);
   bots.useMcp(botMcp.urlFor);
   const server = createHostServer({ config, version: VERSION, configPath: path, sessions, workspaces, bots, cli, mail });
-  server.listen(config.port, config.bind, () => {
+  // Bound to a Tailscale address, the host can start before Tailscale has
+  // brought it up (at boot, or as the machine wakes): it waits for the
+  // address instead of crashing into the service layer's restart loop.
+  let waitingForAddress = false;
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EADDRNOTAVAIL') throw err;
+    if (!waitingForAddress) {
+      process.stdout.write(`popbot-host: ${config.bind} is not up yet; waiting for it\n`);
+      dlog('host.waiting-for-address', { bind: config.bind });
+      waitingForAddress = true;
+    }
+    setTimeout(() => server.listen(config.port, config.bind), 5_000);
+  });
+  server.once('listening', () => {
     process.stdout.write(
       `popbot-host ${VERSION} listening on http://${config.bind}:${config.port} as "${config.name}"\n` +
       // A first start made the token: say it once so `docker logs` (or
@@ -86,6 +99,7 @@ async function main(): Promise<void> {
     dlog('host.listening', { bind: config.bind, port: config.port, repos: config.repos.length, bots: config.bots.length });
     bots.start();
   });
+  server.listen(config.port, config.bind);
   const shutdown = async (): Promise<void> => {
     server.close();
     bots.stop();
