@@ -68,7 +68,7 @@ describe('translateEvent', () => {
   it('turns a tool call that needs confirmation into a permission request and remembers it', () => {
     const { st, out } = run([
       { type: 'agent.tool_use', id: 'sevt_ask', processed_at: at, name: 'bash', input: { command: 'rm -rf x' }, evaluated_permission: 'ask' },
-      { type: 'session.status_idle', id: 'sevt_idle', processed_at: at, stop_reason: { type: 'requires_action', event_ids: ['sevt_ask'] } },
+      { type: 'session.status_idle', id: 'sevt_idle', processed_at: at, stop_details: null, stop_reason: { type: 'requires_action', event_ids: ['sevt_ask'] } },
     ]);
     expect(out.map((e) => e.type)).toEqual(['tool-use', 'permission-request', 'session-status']);
     expect(out[1]).toMatchObject({ permissionId: 'sevt_ask', tool: 'bash' });
@@ -76,10 +76,20 @@ describe('translateEvent', () => {
     expect([...st.pendingConfirmations]).toEqual(['sevt_ask']);
   });
 
+  it('says why when Claude declines to go on', () => {
+    const { out } = run([
+      { type: 'session.status_idle', id: 'sevt_no', processed_at: at, stop_reason: { type: 'refusal' },
+        stop_details: { type: 'refusal', category: null, explanation: 'This request was declined.' } },
+    ]);
+    expect(out.map((e) => e.type)).toEqual(['error', 'session-status']);
+    expect(out[0]).toMatchObject({ level: 'warning', retryable: false, message: expect.stringContaining('This request was declined.') });
+    expect(out[1]).toMatchObject({ status: 'idle' });
+  });
+
   it('brackets a turn with turn-start / running and idle', () => {
     const { out } = run([
       { type: 'session.status_running', id: 'sevt_r', processed_at: at },
-      { type: 'session.status_idle', id: 'sevt_i', processed_at: at, stop_reason: { type: 'end_turn' } },
+      { type: 'session.status_idle', id: 'sevt_i', processed_at: at, stop_details: null, stop_reason: { type: 'end_turn' } },
     ]);
     expect(out.map((e) => e.type)).toEqual(['turn-start', 'session-status', 'session-status']);
     expect(out[1]).toMatchObject({ status: 'running' });

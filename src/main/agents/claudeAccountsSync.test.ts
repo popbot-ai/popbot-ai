@@ -7,7 +7,7 @@ const answers: Record<string, () => unknown> = {};
 vi.mock('../diagLog', () => ({ dlog: () => undefined }));
 vi.mock('../persistence/hosts', () => ({ listHosts: () => hosts }));
 vi.mock('./claudeAccounts', () => ({
-  adoptExhaustedClaudeAccounts: () => undefined,
+  adoptClaudeLimits: () => undefined,
   claudeAccountSecrets: () => ({ activeId: null, accounts: [] }),
   onClaudeAccountsChange: () => () => undefined,
 }));

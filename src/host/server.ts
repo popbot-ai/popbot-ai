@@ -23,7 +23,7 @@ import {
   type HostWorkspaceRequest,
 } from '@shared/hostProtocol';
 import { dlog } from '../main/diagLog';
-import { activeClaudeAccount, exhaustedAccounts, noteExhausted, setClaudeAccounts } from '../main/agents/claudeAuth';
+import { activeClaudeAccount, adoptLimitMarks, limitMarks, setClaudeAccounts } from '../main/agents/claudeAuth';
 import { activeCodexAccount, exhaustedCodexAccounts, noteCodexExhausted, setCodexAccounts, type CodexAccountSecret } from '../main/agents/codexAuth';
 import type { HostBots } from './bots';
 import { removeRepo, upsertRepo, type HostConfig } from './config';
@@ -122,8 +122,8 @@ export function createHostServer(opts: {
     // in memory only; a change of active token restarts the Claude
     // sessions here onto it.
     if (req.method === 'POST' && parts[1] === 'claude-accounts' && parts.length === 2) {
-      const b = (await readJson(req)) as { activeId?: unknown; accounts?: unknown; exhausted?: unknown };
-      if (b.exhausted && typeof b.exhausted === 'object') noteExhausted(b.exhausted as Record<string, number>);
+      const b = (await readJson(req)) as { activeId?: unknown; accounts?: unknown; limits?: unknown };
+      adoptLimitMarks(b.limits);
       const accounts = (Array.isArray(b.accounts) ? b.accounts : [])
         .filter((a): a is { id: string; label: string; token: string } =>
           !!a && typeof a === 'object' && typeof (a as { id?: unknown }).id === 'string'
@@ -131,7 +131,7 @@ export function createHostServer(opts: {
         .map((a) => ({ id: a.id, label: typeof a.label === 'string' ? a.label : a.id, token: a.token }));
       const changed = setClaudeAccounts(accounts, typeof b.activeId === 'string' ? b.activeId : null);
       if (changed) sessions.restartClaude();
-      return json(res, 200, { ok: true, changed, active: activeClaudeAccount()?.label ?? null, exhausted: exhaustedAccounts() });
+      return json(res, 200, { ok: true, changed, active: activeClaudeAccount()?.label ?? null, limits: limitMarks() });
     }
 
     // The desktop's Codex accounts (agents/codexAccountsSync.ts): an

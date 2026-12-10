@@ -102,11 +102,6 @@ export interface CardView {
   nextUp: boolean;
   /** Whether the card offers "Use this account". */
   canUse: boolean;
-  /** The card shows "Use this account" but it can't be pressed yet: the
-   *  account is out of usage, and PopBot would move the chats straight
-   *  off it again. Shown all the same, so where to switch is never a
-   *  mystery; the status line says when it comes back. */
-  useWaits: boolean;
   /** Whether its sign-in can be replaced here at all: a new one needs an
    *  encrypted place to be kept. */
   canSignIn: boolean;
@@ -130,7 +125,7 @@ export function cardView(
     tone: CardView['tone'],
     canUse: boolean,
     signInPrimary: boolean,
-  ): CardView => ({ ...base, kind, status, statePill, tone, canUse, useWaits: kind === 'out', signInPrimary: signInPrimary && encryptionAvailable });
+  ): CardView => ({ ...base, kind, status, statePill, tone, canUse, signInPrimary: signInPrimary && encryptionAvailable });
 
   if (a.unreadable) return row('unreadable', encryptionAvailable ? 'unreadable' : 'unreadableNoStore', 'unreadable', 'error', false, true);
   if (a.needsSignIn) return row('refused', 'refused', 'refused', 'error', false, true);
@@ -138,7 +133,7 @@ export function cardView(
   if (isOut(a, now)) {
     return active
       ? row('outInUse', 'outInUse', 'out', 'wait', false, false)
-      : row('out', 'out', 'out', 'wait', false, false);
+      : row('out', 'out', 'out', 'wait', true, false);
   }
   if (now - a.addedAt >= SIGN_IN_EXPIRING_MS) return row('expiring', 'expiring', null, 'wait', !active, true);
   if (active) return row('inUse', 'saved', null, null, false, false);

@@ -25,8 +25,9 @@ export interface ClaudeAccountSecret {
 
 let accounts: ClaudeAccountSecret[] = [];
 let activeId: string | null = null;
-/** Accounts out of usage, and until when (ms). */
-const exhausted = new Map<string, number>();
+/** Limits reached: an account's (by its id) or one model's on an account
+ *  (by limitKey), and until when. See "Out of usage". */
+const limits = new Map<string, LimitMark>();
 /** Accounts whose current token Claude has refused in a chat. */
 const refused = new Set<string>();
 /** When each account's current token was set here (ms). */
@@ -35,10 +36,20 @@ const tokenSetAt = new Map<string, number>();
 let envFallback: string | null = null;
 const listeners = new Set<(token: string | null) => void>();
 
-/** The token every Claude agent should be running on, or null: the CLI's
- *  own login (the Keychain / ~/.claude) applies. */
-export function activeClaudeToken(): string | null {
-  return accounts.find((a) => a.id === activeId)?.token ?? envFallback;
+/** The account a session on `model` runs on: the active one — unless that
+ *  model's own limit is reached there and another account still has some
+ *  of it. No model given: the active account. */
+function accountFor(model?: string | null, now = Date.now()): ClaudeAccountSecret | undefined {
+  const active = accounts.find((a) => a.id === activeId);
+  const family = modelFamily(model);
+  if (!active || !family || !isModelLimited(active.id, family, now)) return active;
+  return accounts.find((a) => a.id === nextAvailableAccount(active.id, now, family)) ?? active;
+}
+
+/** The token a Claude agent (on `model`) should be running on, or null: the
+ *  CLI's own login (the Keychain / ~/.claude) applies. */
+export function activeClaudeToken(model?: string | null): string | null {
+  return accountFor(model)?.token ?? envFallback;
 }
 
 export function activeClaudeAccount(): { id: string; label: string } | null {
@@ -92,6 +103,10 @@ export function onActiveClaudeTokenChange(listener: (token: string | null) => vo
 // When an account runs out of usage, every chat moves to the next account
 // that still has some; only when none has does a chat give up. An account
 // is out until the reset its limit reported (or FALLBACK_OUT_MS).
+//
+// A limit on one model (Fable's weekly one) is not that: the account's
+// other models go on. It is marked against that model on that account,
+// and only chats on that model look for another account.
 
 const FALLBACK_OUT_MS = 5 * 60 * 60_000;
 
@@ -106,27 +121,79 @@ const FALLBACK_OUT_MS = 5 * 60 * 60_000;
  */
 export const USAGE_LIMIT_TEXT = /usage limit|spend limit|hit your (?:usage )?limit|(?:5|five)[- ]hour limit|weekly limit|limit reached[^.]*reset/i;
 
-export function isExhausted(id: string, now = Date.now()): boolean {
-  const until = exhausted.get(id);
-  if (until === undefined) return false;
-  if (until <= now) { exhausted.delete(id); return false; }
-  return true;
+/** A limit reached until `until` (ms); 0: known not to be. `at` is when that
+ *  was learned — desktop and hosts exchange marks, and the latest stands. */
+export interface LimitMark {
+  until: number;
+  at: number;
 }
 
-/** The next account after `afterId` (in order, wrapping) not out of usage. */
-function nextAvailableAccount(afterId: string | null, now = Date.now()): string | null {
+/** Models a plan limits on their own, beside the account's limits. */
+export type ModelFamily = 'fable' | 'opus' | 'sonnet';
+
+export function modelFamily(model: string | null | undefined): ModelFamily | null {
+  return (/fable|opus|sonnet/i.exec(model ?? '')?.[0].toLowerCase() as ModelFamily | undefined) ?? null;
+}
+
+/**
+ * The model a limit is for, or null: it is the whole account's. The CLI
+ * names its limit types the same way: `seven_day` "weekly limit",
+ * `seven_day_opus` "Opus limit", `seven_day_sonnet` "Sonnet limit",
+ * `seven_day_overage_included` "Fable limit".
+ */
+export function limitedModel(limitType: string | null | undefined): ModelFamily | null {
+  switch (limitType) {
+    case 'seven_day_overage_included': return 'fable';
+    case 'seven_day_opus': return 'opus';
+    case 'seven_day_sonnet': return 'sonnet';
+    default: return null;
+  }
+}
+
+/** The same, from the CLI's words: "You've hit your Fable limit", or "…your
+ *  monthly spend limit · … your Fable limit resets Dec 4". */
+export function limitedModelInText(text: string): ModelFamily | null {
+  return modelFamily(/\byour (?:fable|opus|sonnet) limit\b/i.exec(text)?.[0]);
+}
+
+function limitKey(id: string, family: ModelFamily): string {
+  return `${id}/${family}`;
+}
+
+function isMarked(key: string, now: number): boolean {
+  return (limits.get(key)?.until ?? 0) > now;
+}
+
+function mark(key: string, resetsAt: number | null, now: number): void {
+  const until = Math.max(limits.get(key)?.until ?? 0, resetsAt && resetsAt > now ? resetsAt : now + FALLBACK_OUT_MS);
+  limits.set(key, { until, at: now });
+}
+
+export function isExhausted(id: string, now = Date.now()): boolean {
+  return isMarked(id, now);
+}
+
+export function isModelLimited(id: string, family: ModelFamily, now = Date.now()): boolean {
+  return isMarked(limitKey(id, family), now);
+}
+
+/** The next account after `afterId` (in order, wrapping) not out of usage
+ *  (nor, with `family`, at that model's limit). */
+function nextAvailableAccount(afterId: string | null, now = Date.now(), family: ModelFamily | null = null): string | null {
   if (accounts.length === 0) return null;
   const start = Math.max(0, accounts.findIndex((a) => a.id === afterId));
   for (let i = 1; i <= accounts.length; i += 1) {
     const a = accounts[(start + i) % accounts.length];
-    if (a.id !== afterId && !isExhausted(a.id, now)) return a.id;
+    if (a.id !== afterId && !isExhausted(a.id, now) && !(family && isModelLimited(a.id, family, now))) return a.id;
   }
   return null;
 }
 
 export type UsageFailover =
-  | { kind: 'switched'; from: string; to: string; toLabel: string }
-  | { kind: 'none-left'; earliestReset: number | null }
+  /** `family`: only that model's limit was reached — the chat that hit it
+   *  moves, and no other. */
+  | { kind: 'switched'; from: string; to: string; toLabel: string; family?: ModelFamily }
+  | { kind: 'none-left'; earliestReset: number | null; family?: ModelFamily }
   /** Not on one of PopBot's accounts (the CLI's own login): nothing to switch to. */
   | { kind: 'no-accounts' };
 
@@ -140,14 +207,14 @@ export type UsageFailover =
 export function failOverFromExhausted(accountId: string | null, resetsAt: number | null, now = Date.now()): UsageFailover {
   const failed = accountId ?? activeId;
   if (!failed || !accounts.some((a) => a.id === failed)) return { kind: 'no-accounts' };
-  exhausted.set(failed, Math.max(exhausted.get(failed) ?? 0, resetsAt && resetsAt > now ? resetsAt : now + FALLBACK_OUT_MS));
+  mark(failed, resetsAt, now);
   if (activeId !== failed && activeId && !isExhausted(activeId, now)) {
     const label = accounts.find((a) => a.id === activeId)!.label;
     return { kind: 'switched', from: failed, to: activeId, toLabel: label };
   }
   const next = nextAvailableAccount(failed, now);
   if (!next) {
-    const resets = accounts.map((a) => exhausted.get(a.id)).filter((t): t is number => typeof t === 'number');
+    const resets = accounts.map((a) => limits.get(a.id)?.until ?? 0).filter((t) => t > now);
     return { kind: 'none-left', earliestReset: resets.length > 0 ? Math.min(...resets) : null };
   }
   const before = activeClaudeToken();
@@ -161,23 +228,88 @@ export function failOverFromExhausted(accountId: string | null, resetsAt: number
   return { kind: 'switched', from: failed, to: next, toLabel: accounts.find((a) => a.id === next)!.label };
 }
 
-/** Accounts out of usage right now, and until when — sent between desktop and hosts. */
+/**
+ * One model's limit is reached on an account: the account itself still has
+ * usage, so nothing else moves. Sessions on that model start on another
+ * account that has some (accountFor), if there is one.
+ */
+export function noteModelLimit(accountId: string | null, family: ModelFamily, resetsAt: number | null, now = Date.now()): UsageFailover {
+  const failed = accountId ?? activeId;
+  if (!failed || !accounts.some((a) => a.id === failed)) return { kind: 'no-accounts' };
+  mark(limitKey(failed, family), resetsAt, now);
+  const to = accountFor(family, now);
+  if (to && to.id !== failed && !isModelLimited(to.id, family, now)) {
+    return { kind: 'switched', from: failed, to: to.id, toLabel: to.label, family };
+  }
+  const resets = accounts.map((a) => limits.get(limitKey(a.id, family))?.until ?? 0).filter((t) => t > now);
+  return { kind: 'none-left', earliestReset: resets.length > 0 ? Math.min(...resets) : null, family };
+}
+
+/** Accounts out of usage right now, and until when. */
 export function exhaustedAccounts(now = Date.now()): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const [id, until] of exhausted) if (until > now) out[id] = until;
+  for (const [key, m] of limits) if (!key.includes('/') && m.until > now) out[key] = m.until;
   return out;
 }
 
-/** Adopt what another side knows is out of usage (a host's reply, a saved list). */
-export function noteExhausted(marks: Record<string, number> | null | undefined, now = Date.now()): void {
-  for (const [id, until] of Object.entries(marks ?? {})) {
-    if (typeof until === 'number' && until > now) exhausted.set(id, Math.max(exhausted.get(id) ?? 0, until));
-  }
+const limitListeners = new Set<() => void>();
+
+/** A limit marked here turned out not to hold (clearLimit). */
+export function onClaudeLimitCleared(listener: () => void): () => void {
+  limitListeners.add(listener);
+  return () => limitListeners.delete(listener);
 }
 
-/** The active account's id, for tagging which account a limit hit. */
-export function activeClaudeAccountId(): string | null {
-  return accounts.some((a) => a.id === activeId) ? activeId : null;
+/**
+ * The account (or, with `family`, that model on it) has usage after all:
+ * Claude just answered on it, its sign-in was checked, or the user chose
+ * it. The mark is kept as a cleared one, so a copy of the old mark on
+ * another machine does not bring it back.
+ */
+export function clearLimit(id: string, family: ModelFamily | null = null, now = Date.now()): boolean {
+  const key = family ? limitKey(id, family) : id;
+  if (!isMarked(key, now)) return false;
+  limits.set(key, { until: 0, at: now });
+  for (const l of limitListeners) {
+    try { l(); } catch { /* a listener's bug must not stop the others */ }
+  }
+  return true;
+}
+
+/** Every limit marked on an account: a new sign-in, or the user chose it. */
+export function clearLimits(id: string, now = Date.now()): boolean {
+  let cleared = false;
+  for (const family of [null, 'fable', 'opus', 'sonnet'] as const) cleared = clearLimit(id, family, now) || cleared;
+  return cleared;
+}
+
+/** How long a mark that no longer holds is still sent around. */
+const KEEP_SPENT_MS = 14 * 24 * 60 * 60_000;
+
+/** Every limit known here — sent between desktop and hosts, and saved. */
+export function limitMarks(now = Date.now()): Record<string, LimitMark> {
+  for (const [key, m] of limits) if (m.until <= now && m.at < now - KEEP_SPENT_MS) limits.delete(key);
+  return Object.fromEntries(limits);
+}
+
+/** Adopt what another side knows (a host's reply, the saved list): for
+ *  each limit, whichever was learned last. Says whether anything changed. */
+export function adoptLimitMarks(marks: unknown): boolean {
+  if (!marks || typeof marks !== 'object') return false;
+  let changed = false;
+  for (const [key, m] of Object.entries(marks as Record<string, Partial<LimitMark> | null>)) {
+    if (typeof m?.until !== 'number' || typeof m.at !== 'number') continue;
+    if ((limits.get(key)?.at ?? -1) >= m.at) continue;
+    limits.set(key, { until: m.until, at: m.at });
+    changed = true;
+  }
+  return changed;
+}
+
+/** The id of the account a session (on `model`) starts on, for tagging
+ *  which account a limit hit. No model given: the active account's. */
+export function activeClaudeAccountId(model?: string | null): string | null {
+  return accountFor(model)?.id ?? null;
 }
 
 // ── A refused sign-in ────────────────────────────────────────────────

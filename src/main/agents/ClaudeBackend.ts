@@ -33,7 +33,7 @@ import { DEFAULT_CONTEXT_BUDGET } from '@shared/contextUsage';
 import type { AgentBackend, AgentSession, SpawnOpts } from './types';
 import type { SessionStore } from '@anthropic-ai/claude-agent-sdk';
 import { dlog } from '../diagLog';
-import { activeClaudeAccountId, activeClaudeToken, noteClaudeAccountRefused, USAGE_LIMIT_TEXT } from './claudeAuth';
+import { activeClaudeAccountId, activeClaudeToken, clearLimit, limitedModel, limitedModelInText, modelFamily, noteClaudeAccountRefused, USAGE_LIMIT_TEXT, type ModelFamily } from './claudeAuth';
 
 /** Anthropic image API only accepts these media types. The picker
  *  permits a wider set of extensions (heic/svg/avif) for UX, but if
@@ -343,8 +343,8 @@ class ClaudeSession implements AgentSession {
   }
 
   private start(): void {
-    const claudeToken = activeClaudeToken();
-    this.startedAccountId = claudeToken ? activeClaudeAccountId() : null;
+    const claudeToken = activeClaudeToken(this.model);
+    this.startedAccountId = claudeToken ? activeClaudeAccountId(this.model) : null;
     this.startedAt = Date.now();
     const options: SdkOptions = {
       includePartialMessages: true,
@@ -391,7 +391,7 @@ class ClaudeSession implements AgentSession {
     };
     // The SDK's (untyped) token-refresh hook: a CLI on a token asks for a
     // fresh one at start and after a 401, and gets the active account's.
-    if (claudeToken) Object.assign(options, { getOAuthToken: async () => activeClaudeToken() });
+    if (claudeToken) Object.assign(options, { getOAuthToken: async () => activeClaudeToken(this.model) });
     try {
       this.query = sdkQuery({ prompt: this.userMessages(), options });
     } catch (err) {
@@ -707,8 +707,16 @@ class ClaudeSession implements AgentSession {
       const info = (msg as unknown as SDKRateLimitEvent).rate_limit_info;
       const overage = info.overageStatus === 'allowed' || info.overageStatus === 'allowed_warning' || info.isUsingOverage === true;
       dlog('claude.rate-limit', { chatId: this.chatId, status: info.status, limit: info.rateLimitType, resetsAt: info.resetsAt, overage: info.overageStatus });
+      const family = limitedModel(info.rateLimitType);
       if (info.status === 'rejected' && !overage) {
-        this.reportUsageLimit(typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : null, info.rateLimitType, ts);
+        // A limit on a model this chat isn't on (a subagent's) stops
+        // nothing here: whoever runs into it is told in words.
+        if (family && family !== modelFamily(this.model)) return;
+        this.reportUsageLimit(typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : null, info.rateLimitType, family, ts);
+      } else if (info.status !== 'rejected' && this.startedAccountId) {
+        // Claude just answered within this limit: a mark saying it was
+        // reached no longer holds.
+        clearLimit(this.startedAccountId, family);
       }
       return;
     }
@@ -843,8 +851,8 @@ class ClaudeSession implements AgentSession {
         // Retry unless it's provably hopeless. A turn that failed
         // having produced nothing can always be redone safely, so the
         // only question is whether redoing it could ever help.
-        const usageLimit = this.turnUsageLimited || USAGE_LIMIT_TEXT.test(detailText);
-        if (usageLimit) this.reportUsageLimit(null, undefined, ts);
+        const usageLimit = this.turnUsageLimited || this.saysUsageLimit(detailText);
+        if (usageLimit) this.reportUsageLimit(null, undefined, limitedModelInText(detailText), ts);
         const fatal = FATAL_TURN_ERROR.test(`${subtype} ${detailText}`);
         // Out of usage is "fatal" on this account but not on the next one.
         const recoverable = (usageLimit || !fatal) && !this.turnProducedOutput;
@@ -943,17 +951,25 @@ class ClaudeSession implements AgentSession {
     });
   }
 
-  /** The account is out of usage: say so once per turn, for the failover. */
-  private reportUsageLimit(resetsAt: number | null, limitType: string | undefined, ts: number): void {
+  /** Whether a failure's words are a usage limit this chat has run into. */
+  private saysUsageLimit(text: string): boolean {
+    const family = limitedModelInText(text);
+    return family ? family === modelFamily(this.model) : USAGE_LIMIT_TEXT.test(text);
+  }
+
+  /** The account — or, with `family`, only that model on it — is out of
+   *  usage: say so once per turn, for the failover. */
+  private reportUsageLimit(resetsAt: number | null, limitType: string | undefined, family: ModelFamily | null, ts: number): void {
     if (this.turnUsageLimited) return;
     this.turnUsageLimited = true;
-    dlog('claude.usage-limit', { chatId: this.chatId, account: this.startedAccountId, resetsAt, limitType });
+    dlog('claude.usage-limit', { chatId: this.chatId, account: this.startedAccountId, resetsAt, limitType, family });
     this.onEvent({
       type: 'usage-limit',
       chatId: this.chatId,
       accountId: this.startedAccountId,
       resetsAt,
       ...(limitType ? { limitType } : {}),
+      ...(family ? { model: family } : {}),
       ts,
     });
   }
@@ -978,8 +994,8 @@ class ClaudeSession implements AgentSession {
     this.turnFailedByApi = true;
     dlog('claude.api-error', { chatId: this.chatId, sessionId: this.knownSessionId, kind, said });
     // Out of usage: replayed on the next account when there is one.
-    if ((kind === 'rate_limit' || kind === 'billing_error') && (this.turnUsageLimited || USAGE_LIMIT_TEXT.test(said))) {
-      this.reportUsageLimit(null, undefined, ts);
+    if ((kind === 'rate_limit' || kind === 'billing_error') && (this.turnUsageLimited || this.saysUsageLimit(said))) {
+      this.reportUsageLimit(null, undefined, limitedModelInText(said), ts);
       this.onEvent({
         type: 'error',
         chatId: this.chatId,

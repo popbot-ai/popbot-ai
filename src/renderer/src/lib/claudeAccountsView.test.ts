@@ -135,14 +135,14 @@ describe('cardView: the status table, first match wins', () => {
   it('row 4: out of usage and in use', () => {
     const a = acct('x', { active: true, ...out() });
     expect(view(a, [a, acct('spare')])).toMatchObject({
-      kind: 'outInUse', statePill: 'out', status: 'outInUse', tone: 'wait', inUse: true, canUse: false, useWaits: false, signInPrimary: false,
+      kind: 'outInUse', statePill: 'out', status: 'outInUse', tone: 'wait', inUse: true, canUse: false, signInPrimary: false,
     });
   });
 
   it('row 5: out of usage and not in use has no "Use this account" at all', () => {
     const a = acct('x', { addedAt: NOW - 340 * DAY, ...out() });
     expect(view(a)).toMatchObject({
-      kind: 'out', statePill: 'out', status: 'out', tone: 'wait', canUse: false, useWaits: true, signInPrimary: false,
+      kind: 'out', statePill: 'out', status: 'out', tone: 'wait', canUse: true, signInPrimary: false,
     });
   });
 
@@ -171,7 +171,7 @@ describe('cardView: the status table, first match wins', () => {
   it('row 8: next up', () => {
     const a = acct('x');
     expect(view(a, [acct('work', { active: true }), a, acct('spare')])).toMatchObject({
-      kind: 'next', statePill: null, status: 'next', tone: null, nextUp: true, canUse: true, useWaits: false, signInPrimary: false,
+      kind: 'next', statePill: null, status: 'next', tone: null, nextUp: true, canUse: true, signInPrimary: false,
     });
   });
 
@@ -332,7 +332,7 @@ describe('accountSwitcher (the title bar)', () => {
     expect(sw.attention).toBe(false);
     expect(sw.rows.map((r) => [r.label, r.canUse, r.note])).toEqual([
       ['Work', false, 'inUse'],
-      ['Out', false, 'out'],
+      ['Out', true, 'out'],
       ['Spare', true, 'next'],
       ['Refused', false, 'refused'],
     ]);

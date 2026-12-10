@@ -21,11 +21,13 @@ dependency; run `npx license-checker --production` for a full tree.
   2.0, © OpenAI. See the Apache-2.0 license text and any NOTICE files shipped
   in those packages.
 - **TypeScript** (`typescript`, build-time) — Apache License 2.0, © Microsoft.
+- **`@anthropic-ai/sdk`** — Apache License 2.0 (from 1.0.0; earlier releases
+  were MIT), © Anthropic PBC. See the license shipped in the package.
 
 All other runtime and build dependencies (React, Vite, Electron,
 electron-builder, Tailwind CSS, xterm.js, better-sqlite3, node-pty,
 react-markdown, remark-gfm, react-virtuoso, react-diff-viewer-continued,
-@anthropic-ai/sdk, and the `@types/*` packages) are distributed under the MIT
+and the `@types/*` packages) are distributed under the MIT
 License. Their copyright and permission notices accompany them in
 `node_modules/`.
 

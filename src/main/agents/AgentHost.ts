@@ -53,7 +53,8 @@ import { RemoteBackend } from './RemoteBackend';
 import { endHostSession } from './hostClient';
 import type { RemoteSpawnOpts } from './types';
 import { dlog } from '../diagLog';
-import { failOverClaudeAccount } from './claudeAccounts';
+import { failOverClaudeAccount, noteClaudeModelLimit } from './claudeAccounts';
+import { limitedModel } from './claudeAuth';
 import { pushClaudeAccountsNow } from './claudeAccountsSync';
 import { failOverCodexAccount } from './codexAccounts';
 import { pushCodexAccountsNow } from './codexAccountsSync';
@@ -2053,9 +2054,14 @@ class AgentHostImpl {
         // Each agent has its own accounts: a Codex chat's limit moves the
         // Codex chats, a Claude chat's the Claude ones.
         const codex = limited.agent === 'codex';
+        // One model's limit is that model's alone: the account stays in use.
+        // (An older host sends only the limit's type.)
+        const model = codex ? null : event.model ?? limitedModel(event.limitType);
         const outcome = codex
           ? failOverCodexAccount(event.accountId, event.resetsAt)
-          : failOverClaudeAccount(event.accountId, event.resetsAt);
+          : model
+            ? noteClaudeModelLimit(event.accountId, model, event.resetsAt)
+            : failOverClaudeAccount(event.accountId, event.resetsAt);
         this.usageOutcome.set(event.chatId, outcome);
         if (outcome.kind === 'switched') {
           this.surfaceDiagnostic(
@@ -2063,7 +2069,9 @@ class AgentHostImpl {
             'notice',
             codex
               ? `This Codex account is out of usage — every Codex chat moves to ${outcome.toLabel}.`
-              : `This Claude account is out of usage — every chat moves to ${outcome.toLabel}.`,
+              : model
+                ? `This Claude account has reached its ${model[0].toUpperCase()}${model.slice(1)} limit — this chat continues on ${outcome.toLabel}.`
+                : `This Claude account is out of usage — every chat moves to ${outcome.toLabel}.`,
           );
         }
       }
@@ -2072,16 +2080,19 @@ class AgentHostImpl {
     if (event.type === 'error' && event.usageLimit) {
       const codex = getChat(event.chatId)?.agent === 'codex';
       const outcome = this.usageOutcome.get(event.chatId)
-        ?? (codex ? failOverCodexAccount(null, null) : failOverClaudeAccount(null, null));
+        // No limit was reported for this error, or it was already acted on:
+        // nothing says which limit, so no Claude account is marked for it.
+        ?? (codex ? failOverCodexAccount(null, null) : { kind: 'no-accounts' as const });
       this.usageOutcome.delete(event.chatId);
       if (outcome.kind === 'switched') {
         this.usageRetry.add(event.chatId);
         event = { ...event, retryable: true };
-      } else if (outcome.kind === 'none-left') {
+      } else if (outcome.kind === 'none-left' && !outcome.family) {
         const when = outcome.earliestReset ? ` The first resets at ${new Date(outcome.earliestReset).toLocaleString()}.` : '';
         event = { ...event, retryable: false, level: 'warning', message: `Every ${codex ? 'Codex' : 'Claude'} account is out of usage.${when}` };
       } else {
-        // The CLI's own sign-in: no other account to move to, and
+        // The CLI's own sign-in, or one model's limit (Claude's own words say
+        // which, and when it resets): no other account to move to, and
         // retrying the same one only fails again.
         event = { ...event, retryable: false, level: 'warning' };
       }

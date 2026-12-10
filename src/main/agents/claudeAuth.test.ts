@@ -61,10 +61,8 @@ describe('out of usage', () => {
   ];
 
   it('moves to the next account that has usage, and gives up only when none has', async () => {
-    const { failOverFromExhausted, exhaustedAccounts, noteExhausted } = await import('./claudeAuth');
+    const { failOverFromExhausted } = await import('./claudeAuth');
     const now = 1_000_000;
-    // Start clean: no marks from another test.
-    for (const id of Object.keys(exhaustedAccounts(0))) noteExhausted({ [id]: 0 });
     setClaudeAccounts(three, 'a');
     const heard: Array<string | null> = [];
     const off = onActiveClaudeTokenChange((t) => heard.push(t));
@@ -79,13 +77,60 @@ describe('out of usage', () => {
   });
 
   it('never puts a host back on an account it knows is out', async () => {
-    const { noteExhausted, isExhausted } = await import('./claudeAuth');
+    const { adoptLimitMarks, isExhausted } = await import('./claudeAuth');
     const later = Date.now() + 60 * 60_000;
-    noteExhausted({ a: later });
+    adoptLimitMarks({ a: { until: later, at: Date.now() } });
     expect(isExhausted('a')).toBe(true);
     // The desktop (not yet told) sends A as active: B is used instead.
     setClaudeAccounts(three, 'a');
     expect(activeClaudeToken()).toBe('tok-b');
+  });
+
+  it('keeps one model’s limit to that model', async () => {
+    const { activeClaudeAccountId, isExhausted, noteModelLimit, clearLimits } = await import('./claudeAuth');
+    const now = Date.now();
+    const pair = [{ id: 'm1', label: 'One', token: 'tok-1' }, { id: 'm2', label: 'Two', token: 'tok-2' }];
+    setClaudeAccounts(pair, 'm1');
+    const heard: Array<string | null> = [];
+    const off = onActiveClaudeTokenChange((t) => heard.push(t));
+    expect(noteModelLimit('m1', 'fable', now + 60_000)).toMatchObject({ kind: 'switched', to: 'm2', family: 'fable' });
+    // Fable chats start on the other account; every other chat stays.
+    expect(activeClaudeToken('claude-fable-5-2')).toBe('tok-2');
+    expect(activeClaudeAccountId('claude-fable-5-2')).toBe('m2');
+    expect(activeClaudeToken('claude-opus-5-5')).toBe('tok-1');
+    expect(activeClaudeToken()).toBe('tok-1');
+    // Fable gone on both: neither account is out of usage.
+    expect(noteModelLimit('m2', 'fable', now + 30_000)).toEqual({ kind: 'none-left', earliestReset: now + 30_000, family: 'fable' });
+    expect([isExhausted('m1'), isExhausted('m2')]).toEqual([false, false]);
+    expect(activeClaudeToken('claude-fable-5-2')).toBe('tok-1');
+    expect(heard).toEqual([]);
+    off();
+    clearLimits('m2');
+    expect(activeClaudeToken('claude-fable-5-2')).toBe('tok-2');
+  });
+
+  it('reads which model a limit is for, from its type or the CLI’s words', async () => {
+    const { limitedModel, limitedModelInText } = await import('./claudeAuth');
+    expect(limitedModel('seven_day_overage_included')).toBe('fable');
+    expect(limitedModel('seven_day_opus')).toBe('opus');
+    expect([limitedModel('seven_day'), limitedModel('five_hour'), limitedModel(undefined)]).toEqual([null, null, null]);
+    expect(limitedModelInText("You've hit your Fable limit · resets Dec 8 at 1pm")).toBe('fable');
+    expect(limitedModelInText("You've hit your monthly spend limit · raise it · your Fable limit resets Dec 4 at 11am")).toBe('fable');
+    expect(limitedModelInText("You've hit your weekly limit · resets Dec 8")).toBeNull();
+  });
+
+  it('never lets an older mark from another machine bring back a cleared one', async () => {
+    const { adoptLimitMarks, clearLimit, isExhausted } = await import('./claudeAuth');
+    const now = Date.now();
+    const old = { z: { until: now + 60_000, at: now - 1000 } };
+    expect(adoptLimitMarks(old)).toBe(true);
+    expect(clearLimit('z')).toBe(true);
+    expect(adoptLimitMarks(old)).toBe(false);
+    expect(isExhausted('z')).toBe(false);
+    expect(adoptLimitMarks({ z: { until: now + 60_000, at: now + 1000 } })).toBe(true);
+    expect(isExhausted('z')).toBe(true);
+    // What an older host sends is not a mark.
+    expect(adoptLimitMarks({ y: now + 60_000 })).toBe(false);
   });
 
   it('has nothing to move to on the CLI’s own login', async () => {
