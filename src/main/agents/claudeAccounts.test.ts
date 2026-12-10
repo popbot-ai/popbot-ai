@@ -7,7 +7,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 const settings = new Map<string, unknown>();
 const keyring = { available: true };
 const KEY = 'agent.claude.accounts';
-const EXHAUSTED_KEY = 'agent.claude.exhausted';
+const LIMITS_KEY = 'agent.claude.limits';
 
 vi.mock('../diagLog', () => ({ dlog: () => undefined }));
 vi.mock('../persistence/settings', () => ({
@@ -50,7 +50,7 @@ describe('Claude accounts, stored', () => {
     expect(inUse()).toBe('Work');
     // Home runs out while Work is in use; then Work is removed. Home is the
     // first that remains, but the chats go on to Team.
-    auth.noteExhausted({ [id('Home')]: soon() });
+    auth.adoptLimitMarks({ [id('Home')]: { until: soon(), at: Date.now() } });
     accounts.removeClaudeAccount(id('Work'));
     expect(auth.activeClaudeToken()).toBe('tok-team');
     expect(inUse()).toBe('Team');
@@ -66,7 +66,7 @@ describe('Claude accounts, stored', () => {
         { id: 'acct_next', label: 'Next', addedAt: 2, sealed: sealed('tok-next') },
       ],
     });
-    settings.set(EXHAUSTED_KEY, { acct_out: soon() });
+    settings.set(LIMITS_KEY, { acct_out: { until: soon(), at: Date.now() } });
     accounts.loadClaudeAccounts();
     expect(inUse()).toBe('Next');
     expect(storedActive()).toBe('acct_next');
@@ -112,12 +112,48 @@ describe('Claude accounts, stored', () => {
     accounts.noteClaudeAccountOutOfUsage(spare.id, until);
     expect(inUse()).toBe('Work');
     expect(accounts.listClaudeAccounts().find((a) => a.label === 'Spare')?.outOfUsageUntil).toBe(until);
-    expect(settings.get(EXHAUSTED_KEY)).toMatchObject({ [spare.id]: until });
+    expect(settings.get(LIMITS_KEY)).toMatchObject({ [spare.id]: { until } });
     // The account in use found out of usage (its token replaced): the chats move on.
     const third = accounts.addClaudeAccount('Third', 'tok-third');
     accounts.noteClaudeAccountOutOfUsage(id('Work'), null);
     expect(inUse()).toBe('Third');
     expect(storedActive()).toBe(third.id);
+  });
+
+  it('takes a Fable limit for Fable’s alone: the account stays in use and shows usage', () => {
+    accounts.addClaudeAccount('Work', 'tok-work');
+    accounts.addClaudeAccount('Home', 'tok-home');
+    expect(accounts.noteClaudeModelLimit(id('Work'), 'fable', soon())).toMatchObject({ kind: 'switched', toLabel: 'Home', family: 'fable' });
+    expect(inUse()).toBe('Work');
+    expect(accounts.listClaudeAccounts().every((a) => a.outOfUsageUntil === undefined)).toBe(true);
+  });
+
+  it('drops marks saved before limits were told apart', () => {
+    accounts.addClaudeAccount('Work', 'tok-work');
+    settings.set('agent.claude.exhausted', { [id('Work')]: soon() });
+    accounts.loadClaudeAccounts();
+    expect(accounts.listClaudeAccounts()[0].outOfUsageUntil).toBeUndefined();
+  });
+
+  it('unmarks an account whose sign-in is saved again, that answers, or that is chosen by hand', () => {
+    accounts.addClaudeAccount('Work', 'tok-work');
+    const spare = accounts.addClaudeAccount('Spare', 'tok-spare');
+    const until = (): number | undefined => accounts.listClaudeAccounts().find((a) => a.id === spare.id)?.outOfUsageUntil;
+    const marked = (): void => { accounts.noteClaudeAccountOutOfUsage(spare.id, soon()); expect(until()).toBeDefined(); };
+    marked();
+    accounts.setClaudeAccountToken(spare.id, 'tok-spare-2');
+    expect(until()).toBeUndefined();
+    marked();
+    let told = 0;
+    const off = accounts.onClaudeAccountsChange(() => { told += 1; });
+    auth.clearLimit(spare.id);
+    expect(told).toBe(1);
+    expect(settings.get(LIMITS_KEY)).toMatchObject({ [spare.id]: { until: 0 } });
+    off();
+    marked();
+    accounts.setActiveClaudeAccount(spare.id);
+    expect(inUse()).toBe('Spare');
+    expect(storedActive()).toBe(spare.id);
   });
 
   it('keeps a token without the line break a wrapped terminal line put in it', () => {

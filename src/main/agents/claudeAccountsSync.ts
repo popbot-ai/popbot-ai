@@ -9,8 +9,8 @@
 import { listHosts } from '../persistence/hosts';
 import { dlog } from '../diagLog';
 import { hostRequest, HostRequestError } from './hostClient';
-import { adoptExhaustedClaudeAccounts, claudeAccountSecrets, onClaudeAccountsChange } from './claudeAccounts';
-import { exhaustedAccounts } from './claudeAuth';
+import { adoptClaudeLimits, claudeAccountSecrets, onClaudeAccountsChange } from './claudeAccounts';
+import { limitMarks } from './claudeAuth';
 
 const PUSH_EVERY_MS = 2 * 60_000;
 /** Each host's last outcome, so the log notes only changes. */
@@ -51,16 +51,18 @@ export async function pushClaudeAccountsNow(): Promise<void> {
 }
 
 async function pushAll(): Promise<void> {
-  const body = { ...claudeAccountSecrets(), exhausted: exhaustedAccounts() };
+  const body = { ...claudeAccountSecrets(), limits: limitMarks() };
   const hosts = listHosts();
   await Promise.all(hosts.map(async (host) => {
     let outcome: string;
     let tooOld = false;
     try {
-      const res = await hostRequest<{ ok: boolean; changed?: boolean; exhausted?: Record<string, number> }>(host, 'POST', '/v1/claude-accounts', body, 15_000);
+      const res = await hostRequest<{ ok: boolean; changed?: boolean; limits?: unknown }>(host, 'POST', '/v1/claude-accounts', body, 15_000);
       outcome = 'ok';
       // A host that failed over while this desktop was away knows better.
-      adoptExhaustedClaudeAccounts(res.exhausted);
+      // (An older host sends `exhausted`, which took one model's limit for
+      // the whole account's: not read.)
+      adoptClaudeLimits(res.limits);
       if (res.changed) dlog('claude.accounts.pushed', { host: host.name, accounts: body.accounts.length, active: body.activeId });
     } catch (err) {
       outcome = err instanceof Error ? err.message : String(err);

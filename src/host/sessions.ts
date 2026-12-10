@@ -29,7 +29,7 @@ import { CodexBackend } from '../main/agents/CodexBackend';
 import { activeCodexAccountId, activeCodexAuth, failOverCodexFromExhausted } from '../main/agents/codexAuth';
 import type { AgentSession } from '../main/agents/types';
 import { dlog } from '../main/diagLog';
-import { activeClaudeToken, failOverFromExhausted } from '../main/agents/claudeAuth';
+import { activeClaudeToken, failOverFromExhausted, noteModelLimit } from '../main/agents/claudeAuth';
 import { ChatRoster } from './chatRoster';
 import type { HostConfig } from './config';
 import { FrameLog } from './frameLog';
@@ -558,6 +558,13 @@ export class HostSessions {
         const outcome = failOverCodexFromExhausted(event.accountId, event.resetsAt);
         dlog('host.codex-usage-limit', { chatId, outcome: outcome.kind, ...(outcome.kind === 'switched' ? { to: outcome.toLabel } : {}) });
         if (activeCodexAccountId() !== was) this.restartCodex();
+        return;
+      }
+      if (event.model) {
+        // One model's limit: only this session looks for another account.
+        const outcome = noteModelLimit(event.accountId, event.model, event.resetsAt);
+        dlog('host.claude-model-limit', { chatId, model: event.model, outcome: outcome.kind, ...(outcome.kind === 'switched' ? { to: outcome.toLabel } : {}) });
+        if (outcome.kind === 'switched') live.restartAfterTurn = true;
         return;
       }
       const before = activeClaudeToken();

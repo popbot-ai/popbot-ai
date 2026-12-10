@@ -1285,6 +1285,8 @@ export const en = {
   'prefs.accounts.status.next': 'PopBot switches to it if {name} runs out of usage.',
   'prefs.accounts.status.out':
     'Out of usage {until}, so chats can’t run on it yet. When it’s back, press Use this account to switch — PopBot doesn’t switch back by itself.',
+  'prefs.accounts.status.outTry':
+    'Claude said it was out of usage {until}. If it has usage now, press Use this account.',
   'prefs.accounts.status.outInUse': 'Out of usage {until}.',
   'prefs.accounts.status.expiring': 'This sign-in is almost a year old. Sign in again before {date}.',
   'prefs.accounts.status.expired': 'This sign-in is over a year old, so it has expired. Sign in again.',

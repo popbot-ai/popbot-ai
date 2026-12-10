@@ -11,7 +11,8 @@
  *   agent.tool_use / agent.mcp_tool_use        → tool-use (+ permission-request when asked)
  *   agent.tool_result / agent.mcp_tool_result  → tool-result
  *   session.status_running                     → turn-start + running
- *   session.status_idle                        → idle / paused (+ an error for the sad reasons)
+ *   session.status_idle                        → idle / paused (+ an error for the sad reasons,
+ *                                                and Claude's explanation when it declined)
  *   session.error                              → error (notice while retrying)
  *   session.status_terminated / session.deleted→ ended (the next message starts a new session)
  *   span.model_request_end                     → usage (context size of the last request)
@@ -177,6 +178,17 @@ export function translateEvent(ev: CloudStreamEvent, st: CloudTurnState, ts: num
               message: 'The cloud session reached its spending budget and paused.' },
             { type: 'session-status', chatId, status: 'idle', ts },
           ];
+        case 'refusal': {
+          // Claude declined to go on. Said, or the turn just stops with
+          // nothing to show why. The explanation's wording can change:
+          // shown, never parsed.
+          const why = ev.stop_details?.explanation?.trim();
+          return [
+            { type: 'error', chatId, level: 'warning', retryable: false, ts,
+              message: `Claude declined to continue this request${why ? `: ${why}` : '.'} Rephrase it, or send something else.` },
+            { type: 'session-status', chatId, status: 'idle', ts },
+          ];
+        }
         default:
           return [{ type: 'session-status', chatId, status: 'idle', ts }];
       }

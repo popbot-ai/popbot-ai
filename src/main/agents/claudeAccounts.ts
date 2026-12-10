@@ -17,15 +17,20 @@ import { getSetting, setSetting } from '../persistence/settings';
 import { dlog } from '../diagLog';
 import {
   activeClaudeAccountId,
+  adoptLimitMarks,
   clearClaudeAccountRefused,
+  clearLimits,
   exhaustedAccounts,
   failOverFromExhausted,
   isExhausted,
-  noteExhausted,
+  limitMarks,
+  noteModelLimit,
   onClaudeAccountRefused,
+  onClaudeLimitCleared,
   refusedClaudeAccounts,
   setClaudeAccounts,
   type ClaudeAccountSecret,
+  type ModelFamily,
   type UsageFailover,
 } from './claudeAuth';
 import { judgeTokenCheck, type ClaudeTokenCheck } from './claudeTokenCheck';
@@ -36,8 +41,10 @@ import { join } from 'node:path';
 import type { Writable } from 'node:stream';
 
 const KEY = 'agent.claude.accounts';
-/** Accounts out of usage, and until when (ms): kept across restarts. */
-const EXHAUSTED_KEY = 'agent.claude.exhausted';
+/** Limits reached (claudeAuth.ts limitMarks): kept across restarts. Not the
+ *  older `agent.claude.exhausted`, which took one model's limit for the
+ *  whole account's: what it holds can't be told apart, so it isn't read. */
+const LIMITS_KEY = 'agent.claude.limits';
 
 interface StoredAccount {
   id: string;
@@ -72,6 +79,7 @@ function bareToken(token: string): string {
 const listeners = new Set<() => void>();
 /** Set once loadClaudeAccounts() is listening for refused sign-ins. */
 let offRefused: (() => void) | null = null;
+let offCleared: (() => void) | null = null;
 /** Sealed tokens already logged as unreadable: the list is read often. */
 const unsealFailed = new Set<string>();
 
@@ -126,10 +134,15 @@ function save(next: Stored): void {
 
 /** Load the stored accounts into memory (at launch). */
 export function loadClaudeAccounts(): void {
-  noteExhausted(getSetting<Record<string, number>>(EXHAUSTED_KEY));
+  adoptLimitMarks(getSetting(LIMITS_KEY));
   intoMemory(stored());
   // A sign-in refused in a chat (claudeAuth.ts) is news for the window too.
   offRefused ??= onClaudeAccountRefused(() => notify());
+  // So is a limit that turned out not to hold.
+  offCleared ??= onClaudeLimitCleared(() => {
+    setSetting(LIMITS_KEY, limitMarks());
+    notify();
+  });
 }
 
 /** The accounts as the renderer sees them: never a token. `active` is the
@@ -186,9 +199,12 @@ export function removeClaudeAccount(id: string): void {
 export function setActiveClaudeAccount(id: string | null): void {
   const s = stored();
   if (id !== null && !s.accounts.some((a) => a.id === id)) throw new Error(`no account ${id}`);
-  if (s.activeId === id) return;
+  // Chosen by hand: try it, whatever was marked. If it really is out, the
+  // first chat on it says so and moves on.
+  const cleared = id !== null && clearLimits(id);
+  if (s.activeId === id && activeClaudeAccountId() === id) return;
   save({ ...s, activeId: id });
-  dlog('claude.accounts.active', { id });
+  dlog('claude.accounts.active', { id, cleared });
 }
 
 /** Replace an account's token (a new `claude setup-token`). */
@@ -199,6 +215,8 @@ export function setClaudeAccountToken(id: string, token: string): void {
   const sealed = safeStorage.encryptString(bareToken(token)).toString('base64');
   // The token was just checked: the same one saved again is no longer refused.
   clearClaudeAccountRefused(id);
+  // And it answered: no longer out of usage, unless that check says so (ipc keep()).
+  clearLimits(id);
   save({ ...s, accounts: s.accounts.map((a) => (a.id === id ? { ...a, sealed, addedAt: Date.now() } : a)) });
   dlog('claude.accounts.token-replaced', { id });
 }
@@ -222,7 +240,7 @@ function notify(): void {
 export function failOverClaudeAccount(accountId: string | null, resetsAt: number | null): UsageFailover {
   const was = activeClaudeAccountId();
   const outcome = failOverFromExhausted(accountId, resetsAt);
-  setSetting(EXHAUSTED_KEY, exhaustedAccounts());
+  setSetting(LIMITS_KEY, limitMarks());
   if (outcome.kind === 'switched') {
     const s = stored();
     if (s.activeId !== outcome.to) setSetting(KEY, { ...s, activeId: outcome.to });
@@ -244,16 +262,24 @@ export function noteClaudeAccountOutOfUsage(id: string, resetsAt: number | null)
   failOverClaudeAccount(id, resetsAt);
 }
 
-/** What a host knows is out of usage: adopt it, and move off the active
- *  account if it is one of them. */
-export function adoptExhaustedClaudeAccounts(marks: Record<string, number> | null | undefined): void {
-  if (!marks || Object.keys(marks).length === 0) return;
-  const before = JSON.stringify(exhaustedAccounts());
-  noteExhausted(marks);
-  if (JSON.stringify(exhaustedAccounts()) === before) return;
-  setSetting(EXHAUSTED_KEY, exhaustedAccounts());
+/** A chat reached one model's limit on an account: marked for that model
+ *  only. No account switch — the chat that hit it restarts on an account
+ *  that has some of that model, if any does (claudeAuth.ts). */
+export function noteClaudeModelLimit(accountId: string | null, family: ModelFamily, resetsAt: number | null): UsageFailover {
+  const outcome = noteModelLimit(accountId, family, resetsAt);
+  setSetting(LIMITS_KEY, limitMarks());
+  dlog('claude.accounts.model-limit', { account: accountId, family, resetsAt, outcome: outcome.kind });
+  notify();
+  return outcome;
+}
+
+/** What a host knows of limits: adopt it, and move off the active account
+ *  if it is out of usage. */
+export function adoptClaudeLimits(marks: unknown): void {
+  if (!adoptLimitMarks(marks)) return;
+  setSetting(LIMITS_KEY, limitMarks());
   const active = stored().activeId;
-  if (active && isExhausted(active)) failOverClaudeAccount(active, marks[active] ?? null);
+  if (active && isExhausted(active)) failOverClaudeAccount(active, exhaustedAccounts()[active] ?? null);
   else notify();
 }
 

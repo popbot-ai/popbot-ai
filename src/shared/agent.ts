@@ -285,6 +285,8 @@ export interface UsageLimitEvent {
   accountId: string | null;
   resetsAt: number | null;
   limitType?: string;
+  /** Only this model's limit on the account (Claude): its other models go on. */
+  model?: 'fable' | 'opus' | 'sonnet';
   ts: number;
 }
 

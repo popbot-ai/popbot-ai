@@ -1204,8 +1204,9 @@ function AccountCard(props: AccountCardProps): JSX.Element {
       case 'next':
         return t('prefs.accounts.status.next', { name: inUse(accounts)?.label ?? '' });
       case 'out':
+        return t('prefs.accounts.status.outTry', { until: fmt.when('until', account.outOfUsageUntil ?? now, now) });
       case 'outInUse':
-        return t(`prefs.accounts.status.${view.status}`, { until: fmt.when('until', account.outOfUsageUntil ?? now, now) });
+        return t('prefs.accounts.status.outInUse', { until: fmt.when('until', account.outOfUsageUntil ?? now, now) });
       case 'expiring':
         // A sign-in lasts a year from the day it was saved, at most.
         return t('prefs.accounts.status.expiring', { date: fmt.day(account.addedAt + SIGN_IN_LIFETIME_MS) });
@@ -1267,19 +1268,6 @@ function AccountCard(props: AccountCardProps): JSX.Element {
             onClick={props.onUse}
           >
             {props.switchingHere && <i className="fa-solid fa-spinner fa-spin" aria-hidden />}
-            {t('prefs.accounts.use')}
-          </button>
-        )}
-        {/* Out of usage: the way to switch stays in its place, greyed, and
-            says when it can be pressed (the status line says it too). */}
-        {view.useWaits && (
-          <button
-            type="button"
-            className="btn sm acct-use"
-            aria-label={t('prefs.accounts.use.label', { name })}
-            title={t('prefs.accounts.use.waits', { until: fmt.when('until', account.outOfUsageUntil ?? now, now) })}
-            disabled
-          >
             {t('prefs.accounts.use')}
           </button>
         )}
