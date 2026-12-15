@@ -20,7 +20,7 @@ export type AgentBackendId = 'claude' | 'codex';
  * legacy; chats on those move up quietly (see {@link normalizeClaudeModel}).
  *
  * Codex: GPT-6.2 Sol (the default, and on the fast tier), GPT-6.1 Terra,
- * GPT-6 Luna, GPT-6.2 Astra. Each replaced an earlier version of its line;
+ * GPT-6 Luna, GPT-6.3 Astra. Each replaced an earlier version of its line;
  * chats on those move up quietly (see {@link normalizeCodexModel}). Astra
  * is the premium tier and deliberately NOT the default: a chat reaches it
  * only because the user picked Astra — then or on an earlier version.
@@ -31,7 +31,7 @@ export const CLAUDE_MODELS = [
   'claude-haiku-5-5',
   'claude-fable-5-2',
 ] as const;
-export const CODEX_MODELS = ['gpt-6.2-sol', 'gpt-6.2-sol-fast', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-astra'] as const;
+export const CODEX_MODELS = ['gpt-6.2-sol', 'gpt-6.2-sol-fast', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.3-astra'] as const;
 export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5' as const;
 export const DEFAULT_CODEX_MODEL = 'gpt-6.2-sol' as const;
 export const DEFAULT_CLAUDE_REASONING_EFFORT = 'high' as const;
@@ -64,7 +64,7 @@ export const CODEX_MODEL_LABELS: Record<CodexModelId, string> = {
   'gpt-6.2-sol-fast': 'GPT-6.2 Sol Fast',
   'gpt-6.1-terra': 'GPT-6.1 Terra',
   'gpt-6-luna': 'GPT-6 Luna',
-  'gpt-6.2-astra': 'GPT-6.2 Astra',
+  'gpt-6.3-astra': 'GPT-6.3 Astra',
 };
 
 /** Coerce a persisted/raw model string to a known Claude model, falling
@@ -109,7 +109,7 @@ const CODEX_CURRENT_IN_LINE: Array<[RegExp, CodexModelId]> = [
   [/^gpt-[0-9.]+-sol$/, 'gpt-6.2-sol'],
   [/^gpt-[0-9.]+-terra$/, 'gpt-6.1-terra'],
   [/^gpt-[0-9.]+-luna$/, 'gpt-6-luna'],
-  [/^gpt-[0-9.]+-astra$/, 'gpt-6.2-astra'],
+  [/^gpt-[0-9.]+-astra$/, 'gpt-6.3-astra'],
 ];
 
 /** Codex counterpart of {@link normalizeClaudeModel}. */
@@ -139,14 +139,13 @@ export function codexWireModel(model: CodexModelId | string): { model: string; s
   return base ? { model: base, serviceTier: 'priority' } : { model, serviceTier: null };
 }
 
-/** Reasoning efforts each Codex model accepts, per the model catalog the
- *  Codex CLI on the PATH serves (0.167.x, ~/.codex/models_cache.json):
+/** Reasoning efforts PopBot offers for each Codex model.
  *
  *  - The floor is `low` everywhere. `none` (the API's `minimal`) is gone
  *    from every model in this catalog, so a saved `none` moves up to
  *    `low` (see {@link closestReasoningEffort}).
  *  - The ceiling. `ultra` — maximum reasoning plus automatic task
- *    delegation — is the top rung on Sol, Terra and Astra; Luna caps at
+ *    delegation — is the highest option we offer on Sol, Terra and Astra; Luna caps at
  *    `max`.
  *
  *  Claude models all take the full {@link CLAUDE_REASONING_EFFORTS} ladder. */
@@ -155,7 +154,7 @@ const CODEX_MODEL_REASONING_EFFORTS: Record<CodexModelId, readonly CodexReasonin
   'gpt-6.2-sol-fast': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   'gpt-6.1-terra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   'gpt-6-luna': ['low', 'medium', 'high', 'xhigh', 'max'],
-  'gpt-6.2-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-6.3-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
 };
 
 export function codexReasoningEffortsForModel(

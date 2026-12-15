@@ -22,8 +22,8 @@ describe('model registry', () => {
     expect(normalizeCodexModel('gpt-4o')).toBe('gpt-6.2-sol');
   });
 
-  it('offers the current Codex line-up — 6.2 Sol (and Fast), 6.1 Terra, 6 Luna, 6.2 Astra', () => {
-    expect(CODEX_MODELS).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol-fast', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-astra']);
+  it('offers the current Codex line-up — 6.2 Sol (and Fast), 6.1 Terra, 6 Luna, 6.3 Astra', () => {
+    expect(CODEX_MODELS).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol-fast', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.3-astra']);
     for (const current of CODEX_MODELS) expect(normalizeCodexModel(current)).toBe(current);
   });
 
@@ -34,17 +34,23 @@ describe('model registry', () => {
     expect(normalizeCodexModel('gpt-6.1-sol-fast')).toBe('gpt-6.2-sol-fast');
     expect(normalizeCodexModel('gpt-5.6-terra')).toBe('gpt-6.1-terra');
     expect(normalizeCodexModel('gpt-5.6-luna')).toBe('gpt-6-luna');
-    expect(normalizeCodexModel('gpt-6-astra')).toBe('gpt-6.2-astra');
+    expect(normalizeCodexModel('gpt-6-astra')).toBe('gpt-6.3-astra');
     // A retired model with no line of its own maps to its closest tier.
     expect(normalizeCodexModel('gpt-5.5')).toBe('gpt-6.1-terra');
     // Another tier on the Sol line is not an earlier Sol.
     expect(normalizeCodexModel('gpt-6.2-sol-pro')).toBe(DEFAULT_CODEX_MODEL);
   });
 
+  it('routes saved Astra 6.2 chats to GPT-6.3 Astra on the standard tier', () => {
+    const model = normalizeCodexModel('gpt-6.2-astra');
+    expect(CODEX_MODEL_LABELS[model]).toBe('GPT-6.3 Astra');
+    expect(codexWireModel(model)).toEqual({ model: 'gpt-6.3-astra', serviceTier: null });
+  });
+
   it('keeps Astra opt-in: never the default, reached only from an earlier Astra', () => {
-    expect(DEFAULT_CODEX_MODEL).not.toBe('gpt-6.2-astra');
+    expect(DEFAULT_CODEX_MODEL).not.toBe('gpt-6.3-astra');
     for (const other of ['gpt-6.1-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-4o']) {
-      expect(normalizeCodexModel(other)).not.toBe('gpt-6.2-astra');
+      expect(normalizeCodexModel(other)).not.toBe('gpt-6.3-astra');
     }
   });
 
@@ -98,8 +104,8 @@ describe('model registry', () => {
   });
 
   it('offers each Codex model the reasoning ladder from the CLI model catalog', () => {
-    // Per the catalog in Codex 0.160.x: every model reaches `max`; `ultra`
-    // is the top rung on Sol, Terra and Astra (Luna caps at `max`); and no
+    // Every model reaches `max`; `ultra`
+    // is the highest option we offer on Sol, Terra and Astra (Luna caps at `max`); and no
     // model has `none` any more — every ladder starts at `low`.
     for (const model of CODEX_MODELS) {
       expect(codexReasoningEffortsForModel(model)).toContain('max');

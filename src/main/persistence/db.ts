@@ -498,6 +498,18 @@ const SCHEMA = [
         '"gpt-6-astra"', '"gpt-6.2-astra"')
     WHERE value LIKE '%"gpt-%';
   `,
+
+  // v33 — upgrade existing Astra selections while keeping Astra opt-in.
+  `
+  UPDATE chats SET codex_model = 'gpt-6.3-astra'
+    WHERE codex_model IN ('gpt-6-astra', 'gpt-6.1-astra', 'gpt-6.2-astra');
+  UPDATE settings SET value =
+      replace(replace(replace(value,
+        '"gpt-6-astra"', '"gpt-6.3-astra"'),
+        '"gpt-6.1-astra"', '"gpt-6.3-astra"'),
+        '"gpt-6.2-astra"', '"gpt-6.3-astra"')
+    WHERE value LIKE '%"gpt-%-astra"%';
+  `,
 ];
 
 export function initDb(): Database.Database {
