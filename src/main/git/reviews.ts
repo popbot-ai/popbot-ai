@@ -9,9 +9,10 @@
  * elsewhere in popbot (Open PR link, address-CR templates), and
  * (b) it sidesteps token plumbing.
  *
- * Two `gh pr list --search` calls run in parallel:
- *   1. `review-requested:@me`  — PRs explicitly waiting on the user
- *   2. `review:none -draft`    — open PRs with zero reviews of any kind
+ * PR searches run in parallel, among them:
+ *   - `review-requested:@me`  — PRs explicitly waiting on the user
+ *   - `assignee:@me`          — PRs assigned to the user
+ *   - `review:none -draft`    — open PRs with zero reviews of any kind
  * Their results are unioned and tagged with which rule matched.
  */
 import { execFile } from 'node:child_process';
@@ -84,6 +85,7 @@ const GH_FIELDS = [
   'updatedAt',
   'state',
   'reviewRequests',
+  'assignees',
   'latestReviews',
   'reviewDecision',
 ].join(',');
@@ -93,6 +95,9 @@ interface GhPr {
    *  nodes with no `login`, which is the whole point: they're what
    *  `review-requested:@me` silently expands to. */
   reviewRequests?: { nodes?: Array<{ requestedReviewer?: { login?: string } | null }> };
+  /** Who the PR is assigned to. Being assigned asks for you as plainly
+   *  as being named as a reviewer. */
+  assignees?: { nodes?: Array<{ login?: string } | null> };
   /** GitHub's own verdict: APPROVED / CHANGES_REQUESTED / REVIEW_REQUIRED
    *  (null when the repo requires no review). Worth using instead of
    *  counting reviews ourselves — coderabbitai leaves a COMMENTED review
@@ -134,6 +139,7 @@ const SEARCH_GQL = `query($q: String!) {
         reviewRequests(first: 10) {
           nodes { requestedReviewer { ... on User { login } } }
         }
+        assignees(first: 10) { nodes { login } }
         latestReviews(first: 10) { nodes { author { login } state submittedAt } }
       }
     }
@@ -268,10 +274,43 @@ function hasMyReview(pr: GhPr, me: string): boolean {
 }
 
 /** Logins named directly on a PR (team requests have no login). */
-function directReviewers(pr: GhPr): string[] {
+export function directReviewers(pr: Pick<GhPr, 'reviewRequests'>): string[] {
   return (pr.reviewRequests?.nodes ?? [])
     .map((n) => n?.requestedReviewer?.login)
     .filter((l): l is string => !!l);
+}
+
+/** Logins the PR is assigned to. */
+export function assigneeLogins(pr: Pick<GhPr, 'assignees'>): string[] {
+  return (pr.assignees?.nodes ?? [])
+    .map((n) => n?.login)
+    .filter((l): l is string => !!l);
+}
+
+/**
+ * A PR as `gh pr view --json` gives it, in the search's shape. The two
+ * differ: `gh pr view` returns plain arrays (`"assignees": [{login}]`,
+ * `"reviewRequests": [{__typename, login}]`, `"latestReviews": [...]`)
+ * where GraphQL returns `{ nodes: [...] }`, and every reader here
+ * expects the latter.
+ */
+export function fromGhPrView(raw: Record<string, unknown>): GhPr {
+  const list = (v: unknown): Array<Record<string, unknown>> | null =>
+    Array.isArray(v) ? (v as Array<Record<string, unknown>>) : null;
+  const pr = { ...raw } as unknown as GhPr;
+  const requests = list(raw.reviewRequests);
+  if (requests) {
+    pr.reviewRequests = {
+      nodes: requests.map((r) => ({
+        requestedReviewer: typeof r?.login === 'string' ? { login: r.login } : (r?.requestedReviewer as { login?: string } | null) ?? null,
+      })),
+    };
+  }
+  const assignees = list(raw.assignees);
+  if (assignees) pr.assignees = { nodes: assignees.map((a) => ({ login: typeof a?.login === 'string' ? a.login : undefined })) };
+  const reviews = list(raw.latestReviews);
+  if (reviews) pr.latestReviews = { nodes: reviews as NonNullable<GhPr['latestReviews']>['nodes'] };
+  return pr;
 }
 
 /**
@@ -489,6 +528,7 @@ async function ghPrSearch(qualifier: string, search: string, cwd: string): Promi
       createdAt: n.createdAt ?? '',
       updatedAt: n.updatedAt ?? '',
       reviewRequests: n.reviewRequests,
+      assignees: n.assignees,
       reviewDecision: n.reviewDecision ?? null,
       latestReviews: n.latestReviews,
       commits: n.commits,
@@ -546,6 +586,7 @@ export async function listRecentOpenPrs(paths: string[]): Promise<ListRecentRevi
       createdAt: pr.createdAt,
       updatedAt: pr.updatedAt,
       requestedLogins: directReviewers(pr),
+      assigneeLogins: assigneeLogins(pr),
       approved: pr.reviewDecision === 'APPROVED',
       humanReviewed: hasHumanReview(pr),
       flags: { requestedReviewer: false, noReviewsYet: false, reReview: false },
@@ -590,7 +631,7 @@ export async function getReviewByNumber(paths: string[], prNumber: number): Prom
           ['pr', 'view', String(prNumber), '--json', GH_FIELDS],
           { cwd: repoPath, maxBuffer: 1024 * 1024 },
         );
-        return JSON.parse(stdout) as GhPr;
+        return fromGhPrView(JSON.parse(stdout) as Record<string, unknown>);
       },
       isMissingPrError,
     );
@@ -602,7 +643,7 @@ export async function getReviewByNumber(paths: string[], prNumber: number): Prom
     // here too — otherwise every pin defaults to 'other' and a
     // teammate's PR you pinned would sort under strangers'.
     const tier = reviewTier(
-      { author: data.author?.login ?? '', requestedLogins: directReviewers(data) },
+      { author: data.author?.login ?? '', requestedLogins: directReviewers(data), assigneeLogins: assigneeLogins(data) },
       {
         me,
         team: reviewsSettings?.teamMembers ?? [],
@@ -629,6 +670,7 @@ export async function getReviewByNumber(paths: string[], prNumber: number): Prom
         : data.state?.toUpperCase() === 'CLOSED' ? 'closed'
           : 'open',
       requestedLogins: directReviewers(data),
+      assigneeLogins: assigneeLogins(data),
       humanReviewed: hasHumanReview(data),
       approved: data.reviewDecision === 'APPROVED',
       // Same engagement notion as the queue: your latest GitHub review,
@@ -644,7 +686,10 @@ export async function getReviewByNumber(paths: string[], prNumber: number): Prom
     // from latestReviews, so the chat is what proves the engagement),
     // and otherwise a push after your last look is.
     if (!pr.closed) {
-      if (tier === 'direct' && (pr.engagedAt ?? 0) > 0) pr.flags.reReview = true;
+      // Only a review request re-asks: an assignment stays put whether
+      // or not you've looked, so on its own it says nothing new.
+      const requestedOfMe = !!me && (pr.requestedLogins ?? []).some((l) => l.toLowerCase() === me.toLowerCase());
+      if (requestedOfMe && (pr.engagedAt ?? 0) > 0) pr.flags.reReview = true;
       else await markReReviews([pr], repoPath);
     }
     return { ok: true, pr };
@@ -671,6 +716,7 @@ export async function listPendingReviews(paths: string[]): Promise<ListReviewsRe
   let requestedReReview: GhPr[] = [];
   let unreviewed: GhPr[] = [];
   let reviewedByMe: GhPr[] = [];
+  let assignedToMe: GhPr[] = [];
   try {
     // Split the requested-reviewer pile so the renderer can badge
     // re-reviews distinctly from first-time review requests:
@@ -712,13 +758,17 @@ export async function listPendingReviews(paths: string[]): Promise<ListReviewsRe
       ghPrSearch(qualifier, 'is:pr is:open reviewed-by:@me -author:@me', cwd),
       ghPrSearch(qualifier, 'is:pr is:open review:none -is:draft -reviewed-by:@me -author:@me', cwd),
       ghPrSearch(qualifier, 'is:pr is:open reviewed-by:@me -review-requested:@me -author:@me', cwd),
+      // Assigned to you: as much an ask as being named a reviewer. Your
+      // own PRs are left out, as everywhere here (GitHub often assigns
+      // the author).
+      ghPrSearch(qualifier, 'is:pr is:open assignee:@me -author:@me', cwd),
     ]);
     if (settled.every((r) => r.status === 'rejected')) {
       return classifyError((settled[0] as PromiseRejectedResult).reason);
     }
     const val = (i: number): GhPr[] =>
       settled[i].status === 'fulfilled' ? (settled[i] as PromiseFulfilledResult<GhPr[]>).value : [];
-    [requestedFresh, requestedReReview, unreviewed, reviewedByMe] = [val(0), val(1), val(2), val(3)];
+    [requestedFresh, requestedReReview, unreviewed, reviewedByMe, assignedToMe] = [val(0), val(1), val(2), val(3), val(4)];
   } catch (err) {
     return classifyError(err);
   }
@@ -759,6 +809,7 @@ export async function listPendingReviews(paths: string[]): Promise<ListReviewsRe
       createdAt: pr.createdAt,
       updatedAt: pr.updatedAt,
       requestedLogins: directReviewers(pr),
+      assigneeLogins: assigneeLogins(pr),
       approved: pr.reviewDecision === 'APPROVED',
       humanReviewed: hasHumanReview(pr),
       reviewedByMe: hasMyReview(pr, me),
@@ -777,6 +828,8 @@ export async function listPendingReviews(paths: string[]): Promise<ListReviewsRe
   for (const pr of requestedReReview) upsert(pr, 'reReview');
   for (const pr of unreviewed) upsert(pr, 'noReviewsYet');
   for (const pr of reviewedByMe) upsert(pr, 'reviewedByMe');
+  // Tiered 'direct' below, from the PR's own assignee list.
+  for (const pr of assignedToMe) upsert(pr, 'requestedReviewer');
 
   const reviewsSettings = getSetting<ReviewsSettings>('reviews');
   const ignorePatterns = (reviewsSettings?.ignoreTitlePatterns ?? DEFAULT_IGNORE_PATTERNS)

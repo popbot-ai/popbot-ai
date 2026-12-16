@@ -39,6 +39,7 @@ function shortAge(iso: string): string {
 function reviewTooltip(r: ReviewItem, t: Translator): string {
   const why = t(REVIEW_TIER_LABEL[r.tier ?? 'org']);
   const reviewers = (r.requestedLogins ?? []).filter(Boolean);
+  const assignees = (r.assigneeLogins ?? []).filter(Boolean);
   return [
     `${r.author || 'unknown'} — #${r.number}`,
     r.title,
@@ -47,6 +48,7 @@ function reviewTooltip(r: ReviewItem, t: Translator): string {
     reviewers.length
       ? `Reviewers: ${reviewers.join(', ')}`
       : 'Reviewers: team only (nobody named individually)',
+    assignees.length ? `Assigned: ${assignees.join(', ')}` : '',
     r.isDraft ? 'Draft' : '',
   ].filter(Boolean).join('\n');
 }
@@ -1516,7 +1518,9 @@ function ReviewRow({ review: r, linked, rapid, onClick, avatarColor, linkedTitle
                 <button
                   type="button"
                   className="pill wait pill-link"
-                  title={t('reviews.row.requestedReviewerOpenTitle')}
+                  title={t(r.flags.requestedReviewer && !(r.requestedLogins ?? []).length && (r.assigneeLogins ?? []).length
+                    ? 'reviews.row.assignedOpenTitle'
+                    : 'reviews.row.requestedReviewerOpenTitle')}
                   onClick={(e) => { e.stopPropagation(); window.open(r.url, '_blank'); }}
                 >
                   <span className="glyph">?</span>{t('reviews.row.requestedReviewerLabel')}

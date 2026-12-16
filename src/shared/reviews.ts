@@ -41,7 +41,7 @@ export const DEFAULT_REVIEW_SCOPE: ReviewScope = 'unreviewed';
  * meaningful signal, so it gets its own tier.
  */
 export type ReviewTier =
-  /** You are named as a reviewer, personally. */
+  /** You are named as a reviewer personally, or the PR is assigned to you. */
   | 'direct'
   /** Authored by someone on your team (Preferences ▸ Code reviews). */
   | 'team'
@@ -75,6 +75,9 @@ export interface ReviewItem {
   /** Reviewers named on the PR personally (not via a team). Drives the
    *  'direct' tier and the reviewer tooltip. */
   requestedLogins?: string[];
+  /** Who the PR is assigned to. Being one of them puts it in the
+   *  'direct' tier, as being named a reviewer does. */
+  assigneeLogins?: string[];
   /** GitHub's reviewDecision is APPROVED — someone has signed off, so
    *  it no longer needs a reviewer found for it. */
   approved?: boolean;
@@ -222,15 +225,18 @@ export interface TierContext {
   vetted: readonly string[];
 }
 
-/** Which bucket a review belongs in. Personal request wins over
- *  everything; after that it's how close the author is to you. */
+/** Which bucket a review belongs in. A personal request or an
+ *  assignment wins over everything; after that it's how close the author
+ *  is to you. */
 export function reviewTier(
-  review: Pick<ReviewItem, 'author' | 'requestedLogins'>,
+  review: Pick<ReviewItem, 'author' | 'requestedLogins' | 'assigneeLogins'>,
   ctx: TierContext,
 ): ReviewTier {
   const lc = (s: string): string => s.trim().toLowerCase();
   const author = lc(review.author);
-  if ((review.requestedLogins ?? []).some((l) => lc(l) === lc(ctx.me))) return 'direct';
+  const me = lc(ctx.me);
+  const isMe = (l: string): boolean => !!me && lc(l) === me;
+  if ((review.requestedLogins ?? []).some(isMe) || (review.assigneeLogins ?? []).some(isMe)) return 'direct';
   if (ctx.team.some((t) => lc(t) === author)) return 'team';
   if (ctx.orgMembers.has(author)) return 'org';
   if (ctx.vetted.some((v) => lc(v) === author)) return 'org';
