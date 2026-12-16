@@ -102,6 +102,7 @@ export async function comment(profile: string, issueId: string, body: string): P
 export interface SlackMessage {
   type: string;
   channel: string;
+  channel_type?: string;
   ts: string;
   thread_ts?: string;
   text: string;
@@ -114,9 +115,13 @@ export function allowsSlackChannel(t: SlackTrigger, channel: string): boolean {
   return !!channel && (!t.channels.length || t.channels.includes(channel));
 }
 
+export function startsSlackTask(e: SlackMessage): boolean {
+  return e.type === 'app_mention' || (e.type === 'message' && e.channel_type === 'im' && !e.thread_ts);
+}
+
 export function accepts(t: SlackTrigger, e: SlackMessage): boolean {
   return t.enabled && !e.bot_id && !e.subtype && !!e.text && !!e.ts &&
-    (e.type === 'app_mention' || (e.type === 'message' && !!e.thread_ts)) &&
+    (startsSlackTask(e) || (e.type === 'message' && !!e.thread_ts)) &&
     allowsSlackChannel(t, e.channel) && !!e.user && (!t.users.length || t.users.includes(e.user));
 }
 

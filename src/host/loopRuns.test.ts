@@ -8,6 +8,7 @@ import { HostBots } from './bots';
 import { defaultConfig } from './config';
 import { HostSessions } from './sessions';
 import type { HostWorkspaces } from './workspaces';
+import { slackManifest } from '@shared/slackManifest';
 import { finalAnswer } from './loopRuns';
 import { accepts, type SlackMessage, tickets, comment, replyInThread } from './loopIntegrations';
 import { takeHostAccounts } from './hostAccounts';
@@ -110,6 +111,40 @@ describe('trigger chats', () => {
     end(id, 'Reply');
     await vi.waitFor(() => expect(prompts.get(id)).toHaveLength(2));
     expect(replyInThread).toHaveBeenCalledWith('WORK', 'C2', '1', 'Reply');
+  });
+
+  it('requests direct message events and a writable Slack Messages tab', () => {
+    const manifest = JSON.parse(slackManifest('Scout'));
+    expect(manifest.settings.event_subscriptions.bot_events).toContain('message.im');
+    expect(manifest.oauth_config.scopes.bot).toContain('im:history');
+    expect(manifest.features.app_home).toMatchObject({ messages_tab_enabled: true, messages_tab_read_only_enabled: false });
+  });
+
+  it('starts a task for a human DM, deduplicates it and routes its thread back to the same chat', async () => {
+    const { runs } = host();
+    const bot = bots.save(null, { name: 'Scout', loop: true, triggers: [{ ...slack, channels: [], users: [] }] });
+    const dm = { ...mention, type: 'message', channel_type: 'im', channel: 'D1' };
+    expect(accepts(slack, dm)).toBe(false);
+    expect(accepts({ ...slack, channels: [] }, { ...dm, user: 'other' })).toBe(false);
+    for (const channel_type of ['channel', 'group', 'mpim']) incoming('WORK', { ...dm, channel_type, ts: channel_type });
+    incoming('WORK', { ...dm, bot_id: 'B', ts: 'bot' });
+    incoming('WORK', { ...dm, subtype: 'message_changed', ts: 'edit' });
+    incoming('WORK', { ...dm, thread_ts: 'unknown', ts: 'orphan' });
+    incoming('WORK', dm);
+    incoming('WORK', dm);
+    await bots['runtime'](bot.id).chain;
+    expect(runs()).toHaveLength(1);
+    const id = runs()[0].chatId;
+    expect(prompts.get(id)).toHaveLength(1);
+    incoming('WORK', { ...dm, thread_ts: '1', ts: '2', text: 'More info' });
+    await bots['runtime'](bot.id).chain;
+    end(id, 'Hello back');
+    await vi.waitFor(() => expect(prompts.get(id)).toHaveLength(2));
+    expect(prompts.get(id)?.[1]).toContain('More info');
+    expect(replyInThread).toHaveBeenCalledWith('WORK', 'D1', '1', 'Hello back');
+    incoming('WORK', { ...dm, ts: '3' });
+    await bots['runtime'](bot.id).chain;
+    expect(runs()).toHaveLength(2);
   });
 
   it.each([true, false])('routes Slack mentions and queued replies with loop=%s', async loop => {

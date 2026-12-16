@@ -417,7 +417,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
             <button className="btn sm" onClick={() => firstSlack
               ? slackCard.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
               : addTrigger('slack')}>
-              {firstSlack ? 'View Slack trigger' : '+ Slack mentions & replies'}
+              {firstSlack ? 'View Slack trigger' : '+ Slack mentions, DMs & replies'}
             </button>
             <button className="btn ghost sm" onClick={() => void navigator.clipboard.writeText(slackManifest(name))
               .then(() => setCopied('setup')).catch(() => setVerdict({ kind: 'error', text: 'Could not copy the Slack manifest.' }))}>
@@ -476,7 +476,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
             <div className="bot-trigger" key={trigger.id} ref={trigger === firstSlack ? slackCard : undefined}>
               <div className="bot-trigger-head">
                 <i className={trigger.kind === 'github' ? 'fa-brands fa-github' : trigger.kind === 'slack' ? 'fa-brands fa-slack' : trigger.kind === 'linear' ? 'fa-solid fa-ticket' : 'fa-regular fa-clock'} />
-                <span>{trigger.kind === 'linear' ? 'Linear tickets' : trigger.kind === 'slack' ? 'Slack mentions & replies' : trigger.kind === 'github' ? t('bots.trigger.github') : t('bots.trigger.cron')}</span>
+                <span>{trigger.kind === 'linear' ? 'Linear tickets' : trigger.kind === 'slack' ? 'Slack mentions, DMs & replies' : trigger.kind === 'github' ? t('bots.trigger.github') : t('bots.trigger.cron')}</span>
                 <span style={{ flex: 1 }} />
                 <button className="bot-trigger-delete" title={t('bots.trigger.delete')} onClick={() => removeTrigger(trigger.id)}>
                   <i className="fa-regular fa-trash-can" />
@@ -561,13 +561,14 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                     <div className="bot-form-hint indented">The first check starts a chat for every matching open ticket.</div>
                   </> : <>
                     <div className="bot-form-hint">
-                      {trigger.users.length ? 'Only listed users' : 'Anyone'} can start agent tasks with an @mention and reply in active threads
-                      {trigger.channels.length ? ' in listed channels only.' : ' in any channel the bot joins.'}
+                      {trigger.users.length ? 'Only listed users' : 'Anyone'} can start agent tasks by DM or @mention and reply in active threads
+                      {trigger.channels.length ? ' in listed conversations only.' : ' in any conversation the bot can access.'}
                     </div>
+                    <div className="bot-form-hint">For DMs, subscribe to message.im and add the im:history bot scope in Slack, then reinstall the app.</div>
                     <details>
                       <summary className="bot-form-hint" style={{ cursor: 'pointer' }}>Restrict access (optional)</summary>
                       <div className="bot-form-hint">Enter comma-separated IDs. Leave either field blank to allow all.</div>
-                      <div className="field"><label>Channel IDs</label><ListField value={trigger.channels} placeholder="All channels the bot joins"
+                      <div className="field"><label>Channel IDs</label><ListField value={trigger.channels} placeholder="All joined channels and DMs"
                         onChange={channels => setTrigger(trigger.id, { ...trigger, channels })} onCommit={() => void apply()} /></div>
                       <div className="field"><label>Trusted user IDs</label><ListField value={trigger.users} placeholder="All users"
                         onChange={users => setTrigger(trigger.id, { ...trigger, users })} onCommit={() => void apply()} /></div>
@@ -608,7 +609,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                   <i className="fa-brands fa-github" /> {t('bots.trigger.github')}
                 </button>
                 <button className="git-menu-item" onClick={() => addTrigger('linear')}><i className="fa-solid fa-ticket" /> Linear tickets</button>
-                <button className="git-menu-item" onClick={() => addTrigger('slack')}><i className="fa-brands fa-slack" /> {firstSlack ? 'Add another Slack trigger' : 'Slack mentions'}</button>
+                <button className="git-menu-item" onClick={() => addTrigger('slack')}><i className="fa-brands fa-slack" /> {firstSlack ? 'Add another Slack trigger' : 'Slack mentions & DMs'}</button>
                 <button className="git-menu-item" onClick={() => addTrigger('cron')}>
                   <i className="fa-regular fa-clock" /> {t('bots.trigger.cron')}
                 </button>
