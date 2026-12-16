@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergePinnedReviews, type ReviewItem } from './reviews';
+import { mergePinnedReviews, reviewTier, type ReviewItem } from './reviews';
 
 function item(number: number, over: Partial<ReviewItem> = {}): ReviewItem {
   return {
@@ -57,5 +57,25 @@ describe('mergePinnedReviews', () => {
     const [row] = mergePinnedReviews([item(7, { tier: 'team' })], []);
     expect(row.pinned).toBe(true);
     expect(row.tier).toBe('team');
+  });
+});
+
+describe('reviewTier', () => {
+  const ctx = { me: 'Ben', team: ['teammate'], orgMembers: new Set<string>(), vetted: [] };
+
+  it('puts a PR assigned to you in the direct tier', () => {
+    expect(reviewTier({ author: 'stranger', assigneeLogins: ['ben'] }, ctx)).toBe('direct');
+  });
+
+  it('still puts a PR naming you as reviewer in the direct tier', () => {
+    expect(reviewTier({ author: 'stranger', requestedLogins: ['BEN'] }, ctx)).toBe('direct');
+  });
+
+  it('does not count someone else being assigned', () => {
+    expect(reviewTier({ author: 'teammate', assigneeLogins: ['other'] }, ctx)).toBe('team');
+  });
+
+  it('does not match an empty login when your login is unknown', () => {
+    expect(reviewTier({ author: 'stranger', assigneeLogins: [''] }, { ...ctx, me: '' })).not.toBe('direct');
   });
 });

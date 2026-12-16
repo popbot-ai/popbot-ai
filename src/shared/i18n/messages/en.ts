@@ -1860,6 +1860,7 @@ export const en = {
   'panelA.action.showAllReviews': 'Show the whole queue',
   'reviews.empty.noActive': 'Nothing active. Pin a review, or start one \u2014 reviewing pins it.',
   'reviews.row.requestedReviewerOpenTitle': 'You are named on this review \u2014 click to open it',
+  'reviews.row.assignedOpenTitle': 'This PR is assigned to you \u2014 click to open it',
   'reviews.row.noReviewsOpenTitle': 'Nobody has reviewed this yet \u2014 click to open it',
   'prefs.templates.chat.rapidReReview.label': 'Rapid re-review nudge (sent automatically in rapid mode)',
   'chatSettings.rapidReReview': 'Rapid re-review',
