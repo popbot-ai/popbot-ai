@@ -80,7 +80,7 @@ const AVATAR_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_AVATAR_CHARS = 256 * 1024;
 
 const BOT_FIELDS = [
-  'loop', 'idleMinutes', 'loopAgent', 'id', 'name', 'prompt', 'repoId', 'triggers', 'peers', 'githubLogin', 'githubToken', 'githubTokenEnv',
+  'slackAppToken', 'slackBotToken', 'linearKey', 'loop', 'idleMinutes', 'loopAgent', 'id', 'name', 'prompt', 'repoId', 'triggers', 'peers', 'githubLogin', 'githubToken', 'githubTokenEnv',
   'gitName', 'email', 'avatar', 'claudeModel', 'claudeReasoningEffort', 'enabled',
 ] as const;
 
@@ -101,6 +101,9 @@ export function normalizeBot(b: Partial<HostBot> & { id: string }): HostBot {
       : [],
     githubLogin: str(b.githubLogin)?.replace(/^@/, '') ?? null,
     githubToken: str(b.githubToken),
+    slackAppToken: str(b.slackAppToken),
+    slackBotToken: str(b.slackBotToken),
+    linearKey: str(b.linearKey),
     githubTokenEnv: str(b.githubTokenEnv),
     gitName: str(b.gitName),
     email: str(b.email),
@@ -196,6 +199,8 @@ export function upsertBot(config: HostConfig, configPath: string, id: string | n
     name,
     id: existing?.id ?? botIdFor(config, name),
   });
+  if (next.slackAppToken && !next.slackAppToken.startsWith('xapp-')) throw new Error('Slack app tokens start with xapp-');
+  if (next.slackBotToken && !next.slackBotToken.startsWith('xoxb-')) throw new Error('Slack bot tokens start with xoxb-');
   if (next.repoId && !config.repos.some((r) => r.id === next.repoId)) throw new Error(`no repo "${next.repoId}" on this host`);
   if (next.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.email)) throw new Error(`"${next.email}" is not an email address`);
   if (typeof input.avatar === 'string' && input.avatar && !next.avatar) {

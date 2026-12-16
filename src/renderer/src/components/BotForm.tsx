@@ -102,7 +102,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   const reachable = hosts.filter((h) => h.reachable);
   const [hostId, setHostId] = useState(editing?.hostId ?? reachable[0]?.hostId ?? '');
   const [name, setName] = useState(editing?.bot.name ?? '');
-  const [loop, setLoop] = useState(editing ? !!editing.bot.loop : !!reachable[0]?.accounts);
+  const [loop, setLoop] = useState(editing ? !!editing.bot.loop : !!reachable[0]?.botFeatures?.loops);
   const [idleMinutes, setIdleMinutes] = useState(editing?.bot.idleMinutes ?? 30);
   const [loopAgent, setLoopAgent] = useState(editing?.bot.loopAgent ?? 'claude');
   const [copied, setCopied] = useState('');
@@ -113,6 +113,22 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   const [avatar, setAvatar] = useState<string | null>(editing?.bot.avatar ?? null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [githubToken, setGithubToken] = useState('');
+  const saves = useRef(Promise.resolve());
+  const [tokens, setTokens] = useState<Partial<Record<'slackAppToken' | 'slackBotToken' | 'linearKey', string>>>({});
+  const [stored, setStored] = useState(editing?.bot);
+  const credential = (key: keyof typeof tokens, label: string, hint: string, saved?: boolean): JSX.Element => (
+    <div className="field bot-credential">
+      <label htmlFor={key}>{label}</label>
+      <input id={key} type="password" autoComplete="new-password" className="input" value={tokens[key] ?? ''}
+        placeholder={saved ? t('bots.form.tokenSet') : hint}
+        onChange={e => setTokens({ ...tokens, [key]: e.target.value })}
+        onBlur={() => { if (tokens[key]?.trim()) void apply(); }} />
+      {saved && <button className="btn ghost sm" onClick={() => {
+        setTokens(prev => ({ ...prev, [key]: '' }));
+        void apply({ [key]: null });
+      }}>Clear</button>}
+    </div>
+  );
   const [triggers, setTriggers] = useState<BotTrigger[]>(() => editing?.bot.triggers ?? []);
   const [peersText, setPeersText] = useState((editing?.bot.peers ?? []).join(', '));
   const [addOpen, setAddOpen] = useState(false);
@@ -142,6 +158,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
     avatar,
     triggers,
     peers: parsePeers(peersText),
+    ...Object.fromEntries(Object.entries(tokens).filter(([, value]) => value.trim()).map(([key, value]) => [key, value.trim()])),
     ...(githubToken.trim() ? { githubToken: githubToken.trim() } : {}),
     ...patch,
   });
@@ -151,9 +168,14 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
     if (!editing) return;
     if (!(patch.name ?? name).trim()) return;
     setVerdict({ kind: 'saving' });
-    const res = await window.popbot.bots.save(editing.hostId, editing.bot.id, input(patch));
+    const payload = input(patch);
+    const result = saves.current.then(() => window.popbot.bots.save(editing.hostId, editing.bot.id, payload));
+    saves.current = result.then(() => undefined, () => undefined);
+    const res = await result;
     if (res.ok) {
       setVerdict({ kind: 'saved' });
+      setStored(res.bot);
+      setTokens(current => Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== tokens[key as keyof typeof tokens])));
       if (githubToken) setGithubToken('');
       onSaved();
     } else {
@@ -224,7 +246,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                 block
                 value={hostId}
                 placeholder={t('bots.form.noHosts')}
-                onChange={(id) => { setHostId(id); setRepoId(''); setLoop(!!hosts.find(h => h.hostId === id)?.accounts); }}
+                onChange={(id) => { setHostId(id); setRepoId(''); setTokens({}); setGithubToken(''); }}
                 options={hosts.map((h) => ({
                   id: h.hostId,
                   label: h.hostName,
@@ -246,14 +268,14 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
               onKeyDown={(e) => { if (e.key === 'Enter') void apply(); }}
             />
           </div>
-          <div className="field">
+          <div className="field bot-run-mode">
             <label>Run mode</label>
-            <label className="loop-check"><input type="checkbox" checked={loop} disabled={!host?.accounts}
+            <label className="loop-check"><input type="checkbox" checked={loop}
               onChange={e => { setLoop(e.target.checked); void apply({ loop: e.target.checked }); }} />New chat on trigger (loop)</label>
-            {host?.accounts && <select className="input" aria-label="Bot agent" value={loopAgent} onChange={e => {
+            <select className="input" aria-label="Bot agent" value={loopAgent} onChange={e => {
               const agent = e.target.value === 'codex' ? 'codex' : 'claude';
               setLoopAgent(agent); void apply({ loopAgent: agent });
-            }}><option value="claude">Claude</option><option value="codex">Codex</option></select>}
+            }}><option value="claude">Claude</option><option value="codex">Codex</option></select>
           </div>
           {loop && <div className="field"><label>Close after</label><div className="bot-trigger-inline">
             <input className="input" type="number" min={1} value={idleMinutes}
@@ -264,7 +286,9 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
           </div></div>}
           {loop && <div className="bot-form-hint indented">Each activation opens a numbered chat with these instructions and the trigger prompt. A final line of *****TASK COMPLETE***** closes the chat. Only connect trusted sources. These agents can run tools unattended.</div>}
           {!loop && <div className="bot-form-hint indented">All triggers share one persistent chat and its context. Use separate chats for unrelated audiences.</div>}
-          {!host?.accounts && <div className="bot-form-hint indented">Update the host to enable numbered chats, Linear and Slack.</div>}
+          {host?.reachable && !(host.botFeatures?.loops ?? !!host.accounts) && <div className="bot-form-hint warn">
+            {host.hostName} is running an older daemon. Update popbot-host before saving a loop, Slack or Linear trigger.
+          </div>}
           <div className="field">
             <label>{t('bots.form.picture')}</label>
             <div className="bot-form-avatar-row">
@@ -342,6 +366,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
               ]}
             />
           </div>
+          <div className="bot-form-triggers-head"><i className="fa-brands fa-github" /> GitHub</div>
           <div className="field">
             <label>{t('bots.form.githubLogin')}</label>
             <input
@@ -373,13 +398,34 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
               className="input"
               type="password"
               value={githubToken}
-              placeholder={editing?.bot.hasToken ? t('bots.form.tokenSet') : t('bots.form.tokenPlaceholder')}
+              placeholder={stored?.hasToken ? t('bots.form.tokenSet') : t('bots.form.tokenPlaceholder')}
               onChange={(e) => setGithubToken(e.target.value)}
               onBlur={() => { if (githubToken.trim()) void apply(); }}
               onKeyDown={(e) => { if (e.key === 'Enter' && githubToken.trim()) void apply(); }}
             />
           </div>
 
+          <div className="bot-integration-actions">
+            <button className="btn sm" onClick={() => addTrigger('github')}>+ GitHub PR trigger</button>
+          </div>
+          <div className="bot-form-triggers-head"><i className="fa-brands fa-slack" /> Slack</div>
+          {credential('slackAppToken', 'App token', 'xapp-… · connections:write', stored?.hasSlackAppToken)}
+          {credential('slackBotToken', 'Bot token', 'xoxb-… · OAuth & Permissions', stored?.hasSlackBotToken)}
+          <div className="bot-integration-actions">
+            <button className="btn sm" onClick={() => addTrigger('slack')}>+ Slack mentions &amp; replies</button>
+            <button className="btn ghost sm" onClick={() => void navigator.clipboard.writeText(slackManifest(triggers.find(t => t.kind === 'slack')?.botName || name))
+              .then(() => setCopied('setup')).catch(() => setVerdict({ kind: 'error', text: 'Could not copy the Slack manifest.' }))}>
+              {copied === 'setup' ? 'Manifest copied' : 'Copy Slack manifest'}
+            </button>
+            <button className="btn ghost sm" onClick={() => window.open('https://api.slack.com/apps', '_blank')}>Open Slack apps ↗</button>
+          </div>
+          <div className="bot-form-triggers-head"><i className="fa-solid fa-ticket" /> Linear</div>
+          {credential('linearKey', 'API key', 'Linear personal API key', stored?.hasLinearKey)}
+          <div className="bot-integration-actions">
+            <button className="btn sm" onClick={() => addTrigger('linear')}>+ Linear ticket trigger</button>
+          </div>
+          <div className="bot-form-hint">Credentials are stored in this bot’s host config. Use a trusted host and connection. Leave blank to use host environment profiles.</div>
+          <div className="bot-form-triggers-head">Bot messaging</div>
           <div className="field">
             <label>{t('bots.form.talksTo')}</label>
             <input
@@ -498,7 +544,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                 <>
                   <div className="field"><label>Host profile</label><input className="input" value={trigger.profile}
                     onChange={e => setTrigger(trigger.id, { ...trigger, profile: e.target.value.toUpperCase() })} onBlur={() => void apply()} /></div>
-                  <div className="bot-form-hint indented">Set POPBOT_LOOP_{trigger.profile || 'DEFAULT'}_{trigger.kind === 'linear' ? 'LINEAR_KEY' : 'SLACK_APP_TOKEN and the matching SLACK_BOT_TOKEN'} on the host.</div>
+                  <div className="bot-form-hint indented">DEFAULT uses this bot’s credentials. For a host environment profile, set POPBOT_LOOP_{trigger.profile || 'DEFAULT'}_{trigger.kind === 'linear' ? 'LINEAR_KEY' : 'SLACK_APP_TOKEN and the matching SLACK_BOT_TOKEN'} on the host.</div>
                   {trigger.kind === 'linear' ? <>
                     <div className="field"><label>Team key</label><input className="input" value={trigger.team} placeholder="ENG"
                       onChange={e => setTrigger(trigger.id, { ...trigger, team: e.target.value })} onBlur={() => void apply()} /></div>
@@ -514,13 +560,6 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                       onChange={channels => setTrigger(trigger.id, { ...trigger, channels })} onCommit={() => void apply()} /></div>
                     <div className="field"><label>Trusted user IDs</label><ListField value={trigger.users} placeholder="U0123456789"
                       onChange={users => setTrigger(trigger.id, { ...trigger, users })} onCommit={() => void apply()} /></div>
-                    <div className="bot-trigger-inline">
-                      <button className="btn sm" onClick={() => void navigator.clipboard.writeText(slackManifest(trigger.botName || name))
-                        .then(() => setCopied(trigger.id)).catch(() => setVerdict({ kind: 'error', text: 'Could not copy the Slack manifest.' }))}>
-                        {copied === trigger.id ? 'Manifest copied' : 'Copy Slack manifest'}
-                      </button>
-                      <button className="btn ghost sm" onClick={() => window.open('https://api.slack.com/apps', '_blank')}>Open Slack apps ↗</button>
-                    </div>
                     <div className="bot-form-hint">Create an app from the manifest, install it and generate an app token with connections:write. Invite the bot to a listed channel and @mention it in a thread.</div>
                     <button type="button" className="btn sm" disabled={!trigger.enabled && (!trigger.channels.length || !trigger.users.length || !trigger.botName.trim())}
                       onClick={() => setTrigger(trigger.id, { ...trigger, enabled: !trigger.enabled }, true)}>
@@ -557,10 +596,8 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                 <button className="git-menu-item" onClick={() => addTrigger('github')}>
                   <i className="fa-brands fa-github" /> {t('bots.trigger.github')}
                 </button>
-                {host?.accounts && <>
-                  <button className="git-menu-item" onClick={() => addTrigger('linear')}><i className="fa-solid fa-ticket" /> Linear tickets</button>
-                  <button className="git-menu-item" onClick={() => addTrigger('slack')}><i className="fa-brands fa-slack" /> Slack mentions</button>
-                </>}
+                <button className="git-menu-item" onClick={() => addTrigger('linear')}><i className="fa-solid fa-ticket" /> Linear tickets</button>
+                <button className="git-menu-item" onClick={() => addTrigger('slack')}><i className="fa-brands fa-slack" /> Slack mentions</button>
                 <button className="git-menu-item" onClick={() => addTrigger('cron')}>
                   <i className="fa-regular fa-clock" /> {t('bots.trigger.cron')}
                 </button>

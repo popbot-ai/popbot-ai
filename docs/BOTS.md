@@ -23,14 +23,16 @@ In **Bots → New bot**, choose a host, agent, repository or scratch folder and 
 - Unchecked, all triggers use the same ongoing chat. This shares context across triggers. Use separate chats for different audiences.
 - A final line of `*****TASK COMPLETE*****` closes a numbered chat when no follow-up is pending. Inactive chats close after 30 minutes by default. Set **Close after** to change it. The host checks each minute. Busy chats are exempt.
 - Scheduled triggers use five-field cron in the host's local time. GitHub checks open PRs matching any configured label using the existing GitHub identity and change detector.
-- Linear checks open issues by team key and label. For the DEFAULT profile, set `POPBOT_LOOP_DEFAULT_LINEAR_KEY` to a Linear API key with access to that team. The first poll picks up every matching issue. Changes to title, description and workflow state trigger updates. Enable comments to post the final answer on completion. See [Linear API access](https://linear.app/developers/graphql).
+- Linear checks open issues by team key and label. Enter an API key for the team under **Linear** in the bot panel or set `POPBOT_LOOP_DEFAULT_LINEAR_KEY` on the host. The first poll picks up every matching issue. Changes to title, description and workflow state trigger updates. Enable comments to post the final answer on completion. See [Linear API access](https://linear.app/developers/graphql).
 
 Agents can run tools without a person approving each action. Use a dedicated low-privilege host, limit who can label issues or PRs, and restrict Slack access. Review the first matching ticket set before enabling unattended work.
 
 ## Activate Slackbot
 
 1. Add **Slack mentions** and enter the bot name. Choose **Copy Slack manifest** and **Open Slack apps**. In [Slack app settings](https://api.slack.com/apps), create an app from a manifest, choose the workspace and paste the JSON. Install the app and obtain any required workspace approval. The name in Slack comes from the installed app.
-2. Under Basic Information, generate an app-level token with `connections:write`. Set the two secrets below in the service environment on the selected host. Restart the service once. Keep these values out of chat and source control.
+2. Under Basic Information, generate an app-level token with `connections:write`. Enter this token in **Slack → App token** and the installed bot token from OAuth & Permissions in **Bot token**. The DEFAULT profile uses these fields. Like the GitHub token, they are stored in the host config file. Keep the host and connection private. The desktop shows only whether a value is saved.
+
+   Alternatively, leave both fields empty and set the following service environment variables on the host, then restart the service.
    - `POPBOT_LOOP_DEFAULT_SLACK_APP_TOKEN` holds the app-level token beginning with `xapp-`.
    - `POPBOT_LOOP_DEFAULT_SLACK_BOT_TOKEN` holds the installed bot token beginning with `xoxb-` from OAuth & Permissions.
 3. Enter the allowed channel IDs and trusted Slack member IDs, separated by commas. Set the activation prompt and choose whether answers are posted. Click **Activate Slackbot** and check for **Connected** in Bots.

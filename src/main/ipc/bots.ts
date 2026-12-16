@@ -60,6 +60,7 @@ async function refreshNow(): Promise<void> {
         hostName: host.name,
         reachable: true,
         accounts: info.accounts,
+        botFeatures: info.botFeatures,
         bots,
         repos: info.repos.map((r) => ({ id: r.id, defaultBase: r.defaultBase })),
       });
@@ -238,6 +239,14 @@ export function registerBotsHandlers(): void {
     guarded(async () => {
       const host = hostOr(hostId);
       if (!input || typeof input !== 'object' || typeof input.name !== 'string') throw new Error('a bot needs a name');
+      // Old daemons echo unknown fields and silently discard unknown triggers.
+      // Check the live daemon before sending any newly supported credentials.
+      const secrets = ['slackAppToken', 'slackBotToken', 'linearKey'].some(key => key in input);
+      if (secrets || input.loop || input.loopAgent === 'codex' || input.triggers?.some(t => t.kind === 'slack' || t.kind === 'linear')) {
+        const info = await probeHost(host);
+        if (secrets && !info.botFeatures?.integrationTokens) throw new Error(`Update popbot-host on ${host.name} before saving Slack or Linear credentials.`);
+        if (!(info.botFeatures?.loops ?? !!info.accounts)) throw new Error(`Update popbot-host on ${host.name} to save loops, Slack or Linear triggers.`);
+      }
       const bot = await saveHostBot(host, typeof botId === 'string' ? botId : null, input);
       dlog('bots.saved', { host: host.name, bot: bot.id, created: !botId });
       await refresh();

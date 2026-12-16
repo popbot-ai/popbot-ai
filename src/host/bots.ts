@@ -2,7 +2,7 @@
  *  legacy bots keep their single conversation and direct inbox. */
 import type { AgentEvent } from '@shared/agent';
 import type { LinearTrigger, SlackTrigger } from '@shared/hostProtocol';
-import { accepts, SlackSockets, tickets, comment, replyInThread, type SlackMessage } from './loopIntegrations';
+import { accepts, integrationProfile, syncIntegrationSecrets, SlackSockets, tickets, comment, replyInThread, type SlackMessage } from './loopIntegrations';
 import { finalAnswer, newRun, type LoopRun, type LoopState, type Destination } from './loopRuns';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -142,24 +142,28 @@ export class HostBots implements BotHooks {
 
   private syncSlack(): void {
     if (this.stopped) return;
+    syncIntegrationSecrets(this.config.bots);
     const profiles = new Map<string, boolean>();
     for (const bot of this.config.bots) {
       if (!bot.enabled) continue;
       for (const t of bot.triggers) {
-        if (t.kind === 'slack' && t.enabled) profiles.set(t.profile, t.reply || !!profiles.get(t.profile));
+        if (t.kind === 'slack' && t.enabled) {
+          const profile = integrationProfile(bot, t);
+          profiles.set(profile, t.reply || !!profiles.get(profile));
+        }
       }
     }
     this.sockets.sync(profiles, (profile, event) => {
       for (const bot of this.config.bots) {
         if (!bot.enabled) continue;
         for (const t of bot.triggers) {
-          if (t.kind !== 'slack' || t.profile !== profile || !accepts(t, event)) continue;
+          if (t.kind !== 'slack' || integrationProfile(bot, t) !== profile || !accepts(t, event)) continue;
           void this.serial(bot.id, () => this.receiveSlack(bot, t, event)).catch(err => this.fail(bot.id, err));
         }
       }
     }, (profile, err) => {
       for (const bot of this.config.bots) {
-        if (bot.triggers.some(t => t.kind === 'slack' && t.enabled && t.profile === profile)) this.fail(bot.id, err);
+        if (bot.triggers.some(t => t.kind === 'slack' && t.enabled && integrationProfile(bot, t) === profile)) this.fail(bot.id, err);
       }
     });
   }
@@ -191,7 +195,7 @@ export class HostBots implements BotHooks {
 
   private async pollLinear(bot: HostBot, trigger: LinearTrigger): Promise<void> {
     if (!bot.enabled) return;
-    const found = await tickets(trigger);
+    const found = await tickets({ ...trigger, profile: integrationProfile(bot, trigger) });
     if (!this.current(bot, trigger)) return;
     const state = this.runtime(bot.id).state;
     const before = state.linear[trigger.id] ?? {};
@@ -295,9 +299,9 @@ export class HostBots implements BotHooks {
       if (externalTurn && answer.body && bot.enabled && trigger && 'reply' in trigger && trigger.reply && trigger.profile === run.profile) {
         try {
           if (trigger.kind === 'slack' && trigger.enabled && dest?.kind === 'slack' && trigger.channels.includes(dest.channel)) {
-            await replyInThread(trigger.profile, dest.channel, dest.thread, answer.body);
+            await replyInThread(integrationProfile(bot, trigger), dest.channel, dest.thread, answer.body);
           } else if (trigger.kind === 'linear' && dest?.kind === 'linear' && answer.complete) {
-            await comment(trigger.profile, dest.issueId, answer.body);
+            await comment(integrationProfile(bot, trigger), dest.issueId, answer.body);
           }
         } catch (err) {
           this.fail(bot.id, err);
@@ -853,7 +857,7 @@ export class HostBots implements BotHooks {
 
   private info(bot: HostBot): HostBotInfo {
     const rt = this.runtime(bot.id);
-    const { githubToken, githubTokenEnv, ...rest } = bot;
+    const { githubToken, githubTokenEnv, slackAppToken, slackBotToken, linearKey, ...rest } = bot;
     const chatId = botChatId(bot.id);
     const live = this.sessions.get(chatId);
     const runs = rt.state.runs.filter(r => r.number).map(({ chatId, name, startedAt, source, agent, error }) => ({
@@ -882,7 +886,10 @@ export class HostBots implements BotHooks {
       ...rest,
       chatId,
       runs,
-      slackConnected: bot.triggers.flatMap(t => t.kind === 'slack' && t.enabled && bot.enabled && this.sockets.isConnected(t.profile) ? [t.id] : []),
+      hasSlackAppToken: !!slackAppToken,
+      hasSlackBotToken: !!slackBotToken,
+      hasLinearKey: !!linearKey,
+      slackConnected: bot.triggers.flatMap(t => t.kind === 'slack' && t.enabled && bot.enabled && this.sockets.isConnected(integrationProfile(bot, t)) ? [t.id] : []),
       hasToken: !!(githubToken || (githubTokenEnv && process.env[githubTokenEnv])),
       state: !bot.enabled ? 'paused' : working ? 'working' : rt.state.lastError ? 'error' : 'idle',
       lastPollAt: rt.state.lastPollAt,

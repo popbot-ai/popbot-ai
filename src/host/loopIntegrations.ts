@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { SocketModeClient } from '@slack/socket-mode';
 import { WebClient } from '@slack/web-api';
-import type { LinearTrigger, SlackTrigger } from '@shared/hostProtocol';
+import type { HostBot, LinearTrigger, SlackTrigger } from '@shared/hostProtocol';
 
 // One namespace per service identity. Take secrets out of the environment
 // before starting any agent or its shell, including ordinary host chats.
@@ -20,8 +21,34 @@ export function profileKey(profile: string, suffix: string): string {
 export function loopSecret(profile: string, suffix: string): string {
   const key = profileKey(profile, suffix);
   const token = secrets.get(key);
-  if (!token) throw new Error(`Set ${key} on the host`);
+  if (!token) throw new Error(profile.startsWith('bot:') ? `Enter ${suffix} in bot settings` : `Set ${key} on the host or enter it in bot settings`);
   return token;
+}
+
+// DEFAULT can be configured per bot. Named environment profiles stay
+// available for operators who manage service credentials outside PopBot.
+export function integrationProfile(bot: HostBot, t: SlackTrigger | LinearTrigger): string {
+  if (t.profile !== 'DEFAULT') return t.profile;
+  const credentials = t.kind === 'slack' ? [bot.slackAppToken, bot.slackBotToken] : [bot.linearKey];
+  if (!credentials.some(Boolean)) return t.profile;
+  return 'bot:' + createHash('sha256').update(JSON.stringify(credentials)).digest('hex');
+}
+
+export function syncIntegrationSecrets(bots: HostBot[]): void {
+  for (const key of secrets.keys()) if (key.startsWith('POPBOT_LOOP_bot:')) secrets.delete(key);
+  for (const bot of bots) {
+    for (const trigger of bot.triggers) {
+      if (trigger.kind !== 'linear' && trigger.kind !== 'slack') continue;
+      const profile = integrationProfile(bot, trigger);
+      if (profile === trigger.profile) continue;
+      if (trigger.kind === 'linear') {
+        if (bot.linearKey) secrets.set(profileKey(profile, 'LINEAR_KEY'), bot.linearKey);
+      } else {
+        if (bot.slackAppToken) secrets.set(profileKey(profile, 'SLACK_APP_TOKEN'), bot.slackAppToken);
+        if (bot.slackBotToken) secrets.set(profileKey(profile, 'SLACK_BOT_TOKEN'), bot.slackBotToken);
+      }
+    }
+  }
 }
 
 interface Ticket {

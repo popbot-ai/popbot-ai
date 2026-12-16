@@ -911,6 +911,7 @@ export type MoveChatResult =
 
 /** One host's bots, for the Bots tab. */
 export interface BotHostListing {
+  botFeatures?: HostInfo['botFeatures'];
   accounts?: HostInfo['accounts'];
   hostId: string;
   hostName: string;

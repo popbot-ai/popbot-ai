@@ -131,6 +131,23 @@ describe('trigger chats', () => {
     expect(finalAnswer('*****TASK COMPLETE*****\nstill working').complete).toBe(false);
   });
 
+  it('uses per-bot Slack and Linear credentials without exposing them in bot listings', async () => {
+    const { config } = host();
+    const { integrationProfile, loopSecret } = await import('./loopIntegrations');
+    const trigger = { ...slack, profile: 'DEFAULT', enabled: false };
+    const linear = { id: 'l', kind: 'linear' as const, profile: 'DEFAULT', team: 'ENG', label: 'bot', pollSeconds: 60, reply: false, prompt: '' };
+    const saved = bots.save(null, { name: 'Scout', loop: true, enabled: false, triggers: [trigger, linear],
+      slackAppToken: 'xapp-private', slackBotToken: 'xoxb-private', linearKey: 'lin-private' });
+    expect(saved).toMatchObject({ hasSlackAppToken: true, hasSlackBotToken: true, hasLinearKey: true });
+    bots.save(saved.id, { name: 'Scout renamed' });
+    expect(JSON.stringify(bots.list())).not.toContain('private');
+    const bot = config.bots[0];
+    expect(loopSecret(integrationProfile(bot, trigger), 'SLACK_APP_TOKEN')).toBe('xapp-private');
+    expect(loopSecret(integrationProfile(bot, trigger), 'SLACK_BOT_TOKEN')).toBe('xoxb-private');
+    expect(loopSecret(integrationProfile(bot, linear), 'LINEAR_KEY')).toBe('lin-private');
+    expect(bots.save(saved.id, { name: 'Scout', slackBotToken: null }).hasSlackBotToken).toBe(false);
+  });
+
   it('removes machine-specific secrets from inherited environment variables', () => {
     const env = { POPBOT_CLAUDE_ACCOUNT_WORK: 'test', POPBOT_CODEX_ACCOUNT_WORK: '{"accessToken":"test","chatgptAccountId":"w"}' };
     expect(takeHostAccounts(env).codex[0].id).toBe('host:WORK');
