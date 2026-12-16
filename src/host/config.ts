@@ -18,6 +18,8 @@ import { CLAUDE_MODELS, CLAUDE_REASONING_EFFORTS } from '@shared/persistence';
 import { cronProblem } from './cron';
 
 export interface HostConfig {
+  accountPools?: Partial<Record<'claude' | 'codex', string[]>>;
+  accountSelection?: Partial<Record<'claude' | 'codex', string>>;
   /** Address to bind. Localhost by default: reach it over an SSH tunnel. */
   bind: string;
   port: number;
@@ -61,6 +63,8 @@ export function loadConfig(path: string): HostConfig {
     name: typeof raw.name === 'string' && raw.name ? raw.name : base.name,
     workspacesDir: typeof raw.workspacesDir === 'string' && raw.workspacesDir ? resolve(raw.workspacesDir) : base.workspacesDir,
     repos,
+    accountSelection: raw.accountSelection,
+    accountPools: raw.accountPools,
     bots: Array.isArray(raw.bots)
       ? raw.bots
           .filter((b): b is HostBot => !!b && typeof b.id === 'string' && BOT_ID_RE.test(b.id))
@@ -76,7 +80,7 @@ const AVATAR_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_AVATAR_CHARS = 256 * 1024;
 
 const BOT_FIELDS = [
-  'id', 'name', 'prompt', 'repoId', 'triggers', 'peers', 'githubLogin', 'githubToken', 'githubTokenEnv',
+  'loop', 'idleMinutes', 'loopAgent', 'id', 'name', 'prompt', 'repoId', 'triggers', 'peers', 'githubLogin', 'githubToken', 'githubTokenEnv',
   'gitName', 'email', 'avatar', 'claudeModel', 'claudeReasoningEffort', 'enabled',
 ] as const;
 
@@ -85,6 +89,9 @@ export function normalizeBot(b: Partial<HostBot> & { id: string }): HostBot {
   return {
     ...unknownFields(b as Record<string, unknown>, BOT_FIELDS),
     id: b.id,
+    loop: b.loop === true,
+    idleMinutes: Math.max(1, Math.floor(Number(b.idleMinutes)) || 30),
+    loopAgent: b.loopAgent === 'codex' ? 'codex' : 'claude',
     name: str(b.name) ?? b.id,
     prompt: typeof b.prompt === 'string' ? b.prompt : '',
     repoId: str(b.repoId),
@@ -119,12 +126,25 @@ function normalizeTrigger(t: unknown, i: number): BotTrigger | null {
   if (!t || typeof t !== 'object') return null;
   const raw = t as Record<string, unknown>;
   const id = typeof raw.id === 'string' && raw.id ? raw.id : `t${i + 1}`;
+  const field = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
+  const prompt = field(raw.prompt);
+  const profile = field(raw.profile).toUpperCase() || 'DEFAULT';
+  if (raw.kind === 'linear') {
+    return { id, kind: 'linear', profile, prompt, team: field(raw.team).toUpperCase(), label: field(raw.label),
+      pollSeconds: Math.max(15, Math.floor(Number(raw.pollSeconds)) || 60), reply: raw.reply === true };
+  }
+  if (raw.kind === 'slack') {
+    const ids = (v: unknown): string[] => Array.isArray(v) ? v.map(field).filter(Boolean) : [];
+    return { id, kind: 'slack', profile, prompt, enabled: raw.enabled === true, botName: field(raw.botName).replace(/^@/, ''),
+      channels: ids(raw.channels), users: ids(raw.users), reply: raw.reply === true };
+  }
   if (raw.kind === 'github') {
     const poll = typeof raw.pollSeconds === 'number' ? Math.floor(raw.pollSeconds) : DEFAULT_GITHUB_POLL_SECONDS;
     return {
       ...unknownFields(raw, GITHUB_TRIGGER_FIELDS),
       id,
       kind: 'github',
+      prompt,
       repo: typeof raw.repo === 'string' && raw.repo.trim()
         ? raw.repo.trim().replace(/^https?:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, '')
         : null,
@@ -181,7 +201,15 @@ export function upsertBot(config: HostConfig, configPath: string, id: string | n
   if (typeof input.avatar === 'string' && input.avatar && !next.avatar) {
     throw new Error(`the picture must be a PNG, JPEG, WebP or GIF of at most ${Math.round(MAX_AVATAR_CHARS / 1024)} KB`);
   }
+  const ids = new Set<string>();
   for (const t of next.triggers) {
+    if (ids.has(t.id) || t.id in Object.prototype) throw new Error('Each trigger needs a unique id');
+    ids.add(t.id);
+    if ((t.kind === 'linear' || t.kind === 'slack') && !/^[A-Z0-9_]+$/.test(t.profile)) throw new Error('Use letters, numbers or underscores for the host profile');
+    if (t.kind === 'linear' && (!t.team || !t.label)) throw new Error('Enter a Linear team key and label');
+    if (t.kind === 'slack' && t.enabled && (!t.botName || !t.channels.length || !t.users.length)) {
+      throw new Error('Enter the Slack bot name, channel IDs and trusted user IDs before enabling Slack');
+    }
     if (t.kind === 'github' && t.labels.length === 0) throw new Error('a GitHub trigger needs at least one label');
     if (t.kind === 'github' && !t.repo && !next.repoId) throw new Error('a GitHub trigger needs a repository (owner/name), or give the bot a repo');
     if (t.kind === 'cron') {

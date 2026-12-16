@@ -351,6 +351,7 @@ export const IpcChannel = {
   HostsList: 'pb:hosts:list',
   HostsSave: 'pb:hosts:save',
   HostsRemove: 'pb:hosts:remove',
+  HostsAccount: 'pb:hosts:account',
   HostsProbe: 'pb:hosts:probe',
   HostsBranches: 'pb:hosts:branches',
   HostsSlots: 'pb:hosts:slots',
@@ -739,6 +740,7 @@ export type AuthProvider = 'claude' | 'codex';
 /** A Claude account PopBot runs on (claudeAccounts.ts): its long-lived
  *  token never leaves the main process. */
 export interface ClaudeAccountInfo {
+  localExcluded?: boolean;
   id: string;
   label: string;
   /** When its current token was saved. */
@@ -804,6 +806,7 @@ export type ClaudeSignInEvent =
  * PopBot renews it every few days for as long as OpenAI lets it.
  */
 export interface CodexAccountInfo {
+  localExcluded?: boolean;
   id: string;
   /** The name shown: the sign-in's email until renamed. */
   label: string;
@@ -908,6 +911,7 @@ export type MoveChatResult =
 
 /** One host's bots, for the Bots tab. */
 export interface BotHostListing {
+  accounts?: HostInfo['accounts'];
   hostId: string;
   hostName: string;
   /** The host answered just now. When it did not, `bots` is what it
@@ -1416,6 +1420,7 @@ export interface PopBotApi {
   };
   hosts: {
     list(): Promise<HostRecord[]>;
+    account(hostId: string, agent: 'claude' | 'codex', id: string, allowed: string[]): Promise<BotResult<object>>;
     /** Add or update a host; fields apply as they are left. */
     save(input: SaveHostInput): Promise<HostRecord>;
     remove(id: string): Promise<void>;
@@ -1449,7 +1454,7 @@ export interface PopBotApi {
     action(hostId: string, botId: string, action: 'wake' | 'pause' | 'resume' | 'reset'): Promise<BotResult<object>>;
     /** The bot's chat record, made if missing, for the renderer to open
      *  as a column like any chat. */
-    open(hostId: string, botId: string): Promise<BotResult<{ chat: ChatRecord }>>;
+    open(hostId: string, botId: string, runId?: string): Promise<BotResult<{ chat: ChatRecord }>>;
   };
   updates: {
     /** Subscribe to "newer release available, download manually" pushes

@@ -36,6 +36,8 @@ export function cronWakeText(trigger: Pick<CronTrigger, 'schedule' | 'message'>)
 /** What a trigger would send, with made-up pull requests — for the form. */
 export function exampleWakeText(trigger: BotTrigger, fallbackRepo: string | null): string {
   if (trigger.kind === 'cron') return cronWakeText(trigger);
+  if (trigger.kind === 'linear') return `Linear · ${trigger.team || 'TEAM'}-123 · ${trigger.label || 'label'}\nFix the navigation on mobile`;
+  if (trigger.kind === 'slack') return `Slack · @${trigger.botName || 'bot'} · thread reply\nCan you check the latest build?`;
   const repo = trigger.repo || fallbackRepo || 'owner/repo';
   const labels = trigger.labels.length ? trigger.labels : ['your-label'];
   const url = (n: number): string => `https://github.com/${repo}/pull/${n}`;

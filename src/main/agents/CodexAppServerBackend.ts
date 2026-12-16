@@ -108,7 +108,11 @@ export const CodexAppServerBackend: AgentBackend = {
     const auth = activeCodexAuth();
     return new CodexAppServerSession(opts, () => {
       const bin = resolveCodexBinary(opts.pathToCodexExecutable ?? null);
-      return spawnCodexAppServer(bin.path, bin.pathDirs, auth ? ON_AN_ACCOUNT : {});
+      const account = auth ? ON_AN_ACCOUNT : {};
+      return spawnCodexAppServer(bin.path, bin.pathDirs, {
+        ...account,
+        ...(opts.env ? { env: { ...opts.env, ...(auth ? ON_AN_ACCOUNT.env : {}) } } : {}),
+      });
     }, auth);
   },
 };
@@ -241,6 +245,7 @@ class CodexAppServerSession implements AgentSession {
     const wire = codexWireModel(this.model);
     const overrides = {
       model: wire.model,
+      ...(opts.appendSystemPrompt ? { developerInstructions: opts.appendSystemPrompt } : {}),
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       // PopBot has already resolved its shared policy into the sandbox
       // below. Ask fails closed until approvals are surfaced to the host.

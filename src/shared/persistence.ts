@@ -281,6 +281,7 @@ export interface CloudCache {
  * `hosts` table (Preferences ▸ Hosts).
  */
 export interface HostRecord {
+  shareAccounts?: Partial<Record<'claude' | 'codex', { ids: string[]; activeId: string }>>;
   id: string;
   /** Shown in the picker and on the chat's chip. */
   name: string;

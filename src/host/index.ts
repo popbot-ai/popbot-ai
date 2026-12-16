@@ -14,6 +14,7 @@ import { adoptEnvClaudeToken } from '../main/agents/claudeAuth';
 import { dlog } from '../main/diagLog';
 import { resolveConfig } from './config';
 import { startBotMcp } from './botMcp';
+import { adoptLoopSecrets } from './loopIntegrations';
 import { HostBots } from './bots';
 import { startPopbotMcpServer } from '../main/mcp/server';
 import { firstSentence } from '@shared/messageSummary';
@@ -32,6 +33,7 @@ async function main(): Promise<void> {
   // account until a desktop sends its accounts — and out of the
   // environment, so no agent's command inherits it (agents/claudeAuth.ts).
   adoptEnvClaudeToken();
+  adoptLoopSecrets();
   const argv = process.argv.slice(2);
   if (argv.includes('--help') || argv.includes('-h')) {
     process.stdout.write(

@@ -4,6 +4,7 @@
  * column only hides it. Pausing, waking and killing are on the row's
  * right-click menu; the pull requests a bot is watching show under it.
  */
+import { HostAccountPicker } from './HostAccountPicker';
 import { useCallback, useEffect, useState } from 'react';
 import type { BotHostListing } from '@shared/ipc';
 import type { HostBotInfo } from '@shared/hostProtocol';
@@ -16,7 +17,7 @@ const POLL_MS = 15_000;
 
 interface BotsListProps {
   /** Show the bot's chat as a column. */
-  onOpen: (hostId: string, botId: string) => void;
+  onOpen: (hostId: string, botId: string, runId?: string) => void;
   focusedChatId: string;
 }
 
@@ -38,7 +39,7 @@ function ago(ts: number | null, now: number): string {
 
 function triggerSummary(bot: HostBotInfo): string {
   return bot.triggers
-    .map((t) => (t.kind === 'github' ? `${t.repo ?? bot.repoId ?? '?'} · ${t.labels.join(', ')}` : `⏱ ${t.schedule}`))
+    .map((t) => (t.kind === 'github' ? `${t.repo ?? bot.repoId ?? '?'} · ${t.labels.join(', ')}` : t.kind === 'linear' ? `Linear · ${t.team} / ${t.label}` : t.kind === 'slack' ? `Slack · @${t.botName}${t.enabled ? '' : ' (off)'}` : `⏱ ${t.schedule}`))
     .join('  ·  ');
 }
 
@@ -108,6 +109,10 @@ export function BotsList({ onOpen, focusedChatId }: BotsListProps): JSX.Element 
           <div>{t('bots.noHosts')}</div>
         </div>
       )}
+      <div className="host-account-actions"><span>This computer</span>
+        <HostAccountPicker name="This computer" agent="claude" />
+        <HostAccountPicker name="This computer" agent="codex" />
+      </div>
       {(hosts ?? []).map((h) => (
         <div className="list-section" key={h.hostId}>
           <div className="list-section-head">
@@ -116,6 +121,10 @@ export function BotsList({ onOpen, focusedChatId }: BotsListProps): JSX.Element 
             {!h.reachable && <span className="bots-host-off" title={h.error}>{t('bots.hostOff')}</span>}
             <span className="count">{h.bots.length}</span>
           </div>
+          {h.reachable && h.accounts && <div className="host-account-actions">
+            <HostAccountPicker hostId={h.hostId} name={h.hostName} agent="claude" />
+            <HostAccountPicker hostId={h.hostId} name={h.hostName} agent="codex" />
+          </div>}
           <div className="list-section-body">
             {h.bots.length === 0 && h.reachable && <div className="bots-none">{t('bots.none')}</div>}
             {h.bots.map((bot) => {
@@ -126,7 +135,7 @@ export function BotsList({ onOpen, focusedChatId }: BotsListProps): JSX.Element 
                 <div key={key}>
                   <div
                     className={`chat-row bot-row ${bot.chatId === focusedChatId ? 'focused' : ''} ${h.reachable ? '' : 'inactive'}`}
-                    onClick={() => onOpen(h.hostId, bot.id)}
+                    onClick={() => bot.loop ? setForm({ editing: { hostId: h.hostId, bot } }) : onOpen(h.hostId, bot.id)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -139,7 +148,7 @@ export function BotsList({ onOpen, focusedChatId }: BotsListProps): JSX.Element 
                       <span className={`bot-dot ${state}`} />
                     </span>
                     <div style={{ minWidth: 0 }}>
-                      <div className="name">{bot.name}</div>
+                      <div className="name">{bot.name} {bot.loop && <span className="pill muted">{bot.runs?.length ?? 0} active</span>}</div>
                       <div className="meta-line">
                         <span className="pill muted">{t(`bots.state.${state}`)}</span>
                         {bot.githubLogin && <span className="bot-login">@{bot.githubLogin}</span>}
@@ -159,6 +168,26 @@ export function BotsList({ onOpen, focusedChatId }: BotsListProps): JSX.Element 
                       {bot.lastError && h.reachable && <div className="bot-error-line">{bot.lastError}</div>}
                     </div>
                   </div>
+                  {h.reachable && bot.triggers.map(trigger => trigger.kind === 'slack' && (
+                    <div className="host-account-actions" key={trigger.id}>
+                      <button type="button" className="btn sm" disabled={!bot.enabled}
+                        title={bot.enabled ? trigger.botName : 'Resume the bot first'}
+                        onClick={() => void act(() => window.popbot.bots.save(h.hostId, bot.id, {
+                          name: bot.name,
+                          triggers: bot.triggers.map(t => t === trigger ? { ...trigger, enabled: !trigger.enabled } : t),
+                        }))}>
+                        <i className="fa-brands fa-slack" /> {trigger.enabled ? 'Deactivate Slackbot' : 'Activate Slackbot'}
+                      </button>
+                      <small>{!bot.enabled ? 'Paused' : !trigger.enabled ? trigger.botName : bot.slackConnected?.includes(trigger.id) ? 'Connected' : 'Disconnected'}</small>
+                    </div>
+                  ))}
+                  {bot.runs?.map(run => (
+                    <button key={run.chatId} type="button" className={`loop-run ${run.chatId === focusedChatId ? 'focused' : ''}`}
+                      title={run.error ?? run.source} onClick={() => onOpen(h.hostId, bot.id, run.chatId)}>
+                      <i className={run.error ? 'fa-solid fa-triangle-exclamation' : run.busy ? 'fa-solid fa-spinner fa-spin' : 'fa-regular fa-comment'} />
+                      <span>{run.name}</span><small>{run.error ?? run.source}</small>
+                    </button>
+                  ))}
                   {open && (
                     <div className="bot-prs">
                       {bot.watching.map((pr) => (
@@ -195,7 +224,7 @@ export function BotsList({ onOpen, focusedChatId }: BotsListProps): JSX.Element 
       {menu && (
         <div className="git-context-menu work-item-menu" style={{ left: menu.x, top: menu.y }} onMouseDown={(e) => e.stopPropagation()}>
           <div className="work-item-menu-head" title={menu.bot.name}>{menu.bot.name}</div>
-          <button className="git-menu-item" onClick={() => { setMenu(null); onOpen(menu.hostId, menu.bot.id); }}>
+          <button hidden={menu.bot.loop} className="git-menu-item" onClick={() => { setMenu(null); onOpen(menu.hostId, menu.bot.id); }}>
             <i className="fa-regular fa-comment" /> {t('bots.menu.open')}
           </button>
           <button className="git-menu-item" onClick={() => { setForm({ editing: { hostId: menu.hostId, bot: menu.bot } }); setMenu(null); }}>
@@ -204,7 +233,7 @@ export function BotsList({ onOpen, focusedChatId }: BotsListProps): JSX.Element 
           <button className="git-menu-item" onClick={() => void act(() => window.popbot.bots.action(menu.hostId, menu.bot.id, 'wake'))}>
             <i className="fa-solid fa-bolt" /> {t('bots.menu.wake')}
           </button>
-          <button className="git-menu-item" title={t('bots.menu.resetTooltip')} onClick={() => void act(() => window.popbot.bots.action(menu.hostId, menu.bot.id, 'reset'))}>
+          <button hidden={menu.bot.loop} className="git-menu-item" title={t('bots.menu.resetTooltip')} onClick={() => void act(() => window.popbot.bots.action(menu.hostId, menu.bot.id, 'reset'))}>
             <i className="fa-solid fa-rotate-right" /> {t('bots.menu.reset')}
           </button>
           <button

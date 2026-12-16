@@ -159,7 +159,7 @@ function AccountChip({ agent, view, onUse }: {
         <div className="acct-switch-pop" role="menu" aria-label={t(spec.head)}>
           <div className="acct-switch-head">
             <AgentLogo agent={agent} size={12} />
-            {t(spec.head)}
+            {t(spec.head)} · This computer
           </div>
           {view.rows.map((row) => {
             const said = note(row);
@@ -200,14 +200,16 @@ function AccountChip({ agent, view, onUse }: {
  *  lib/claudeAccountsView.ts, from the same rules as the cards in
  *  Preferences ▸ Claude accounts. */
 function ClaudeChip(): JSX.Element | null {
-  const view = claudeSwitcher(useClaudeAccountsState(), useNow());
+  const state = useClaudeAccountsState();
+  const view = claudeSwitcher(state && { ...state, accounts: state.accounts.filter(a => !a.localExcluded) }, useNow());
   return <AccountChip agent="claude" view={view} onUse={(id) => window.popbot.claudeAccounts.setActive(id)} />;
 }
 
 /** The Codex chip: the same, from lib/codexAccountsView.ts and the cards
  *  in Preferences ▸ Codex accounts. */
 function CodexChip(): JSX.Element | null {
-  const view = codexSwitcher(useCodexAccountsState(), useNow());
+  const state = useCodexAccountsState();
+  const view = codexSwitcher(state && { ...state, accounts: state.accounts.filter(a => !a.localExcluded) }, useNow());
   return <AccountChip agent="codex" view={view} onUse={(id) => window.popbot.codexAccounts.setActive(id)} />;
 }
 

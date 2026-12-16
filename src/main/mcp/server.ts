@@ -74,7 +74,7 @@ export interface BotSummary {
   chatId: string;
   state: 'idle' | 'working' | 'error' | 'paused' | 'offline';
   githubLogin: string | null;
-  triggers: Array<{ github: string | null; labels: string[] } | { schedule: string }>;
+  triggers: Array<{ github: string | null; labels: string[] } | { schedule: string } | { kind: 'linear' | 'slack' }>;
   watching: Array<{ repo: string; number: number; title: string; ci: string; decision: string }>;
   lastError: string | null;
 }

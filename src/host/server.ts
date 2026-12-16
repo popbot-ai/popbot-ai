@@ -23,10 +23,11 @@ import {
   type HostWorkspaceRequest,
 } from '@shared/hostProtocol';
 import { dlog } from '../main/diagLog';
+import { takeHostAccounts } from './hostAccounts';
 import { activeClaudeAccount, adoptLimitMarks, limitMarks, setClaudeAccounts } from '../main/agents/claudeAuth';
 import { activeCodexAccount, exhaustedCodexAccounts, noteCodexExhausted, setCodexAccounts, type CodexAccountSecret } from '../main/agents/codexAuth';
 import type { HostBots } from './bots';
-import { removeRepo, upsertRepo, type HostConfig } from './config';
+import { writeConfig, removeRepo, upsertRepo, type HostConfig } from './config';
 import { listBranches } from './git';
 import { FileOpError, abortPart, commitPart, readFileFrom, statFile, writePartFrom } from '../main/transfer/fileOps';
 import { applyWorkChanges, packWork, unpackBranch } from '../main/git/moveWork';
@@ -52,6 +53,29 @@ export function createHostServer(opts: {
 }): Server {
   const { config, sessions, workspaces, bots } = opts;
 
+  // Each provider has one machine-wide choice. A token refresh cannot change it.
+  const choices: Record<'claude' | 'codex', { id: string; label: string }[]> = { claude: [], codex: [] };
+  const local = takeHostAccounts();
+  const allowed = (agent: 'claude' | 'codex') => config.accountPools?.[agent] ?? [];
+  const subset = <T extends { id: string }>(agent: 'claude' | 'codex', accounts: T[]): T[] =>
+    accounts.filter(a => allowed(agent).includes(a.id));
+  const useLocal = (agent: 'claude' | 'codex'): void => {
+    choices[agent] = [];
+    const selected = config.accountSelection?.[agent] ?? 'local';
+    const id = selected === 'local' ? null : selected;
+    if (agent === 'claude') {
+      if (setClaudeAccounts(subset('claude', local.claude), id)) sessions.restartClaude();
+    } else if (setCodexAccounts(subset('codex', local.codex), id) === 'account') sessions.restartCodex();
+  };
+  for (const agent of ['claude', 'codex'] as const) useLocal(agent);
+  const desktopAccount = (agent: 'claude' | 'codex'): string | null => {
+    const id = config.accountSelection?.[agent];
+    return id && id !== 'local' && !id.startsWith('host:') ? id : null;
+  };
+  const available = (agent: 'claude' | 'codex') => [
+    ...local[agent].map(({ id, label }) => ({ id, label })),
+    ...choices[agent].filter(a => !a.id.startsWith('host:')),
+  ];
   const authorized = (req: IncomingMessage): boolean => {
     const header = req.headers.authorization ?? '';
     const given = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -118,19 +142,43 @@ export function createHostServer(opts: {
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts[0] !== 'v1') return json(res, 404, { error: 'not found' });
 
+    if (req.method === 'POST' && parts[1] === 'account-selection') {
+      const { agent, id, ids } = await readJson(req) as { agent: 'claude' | 'codex'; id: string; ids: string[] };
+      if ((agent !== 'claude' && agent !== 'codex') || typeof id !== 'string' ||
+          !Array.isArray(ids) || ids.some(x => typeof x !== 'string') || (id !== 'local' && !ids.includes(id))) {
+        return json(res, 400, { error: 'Unknown account on this host' });
+      }
+      const accountSelection = { ...config.accountSelection, [agent]: id };
+      const accountPools = { ...config.accountPools, [agent]: ids };
+      writeConfig(opts.configPath, { ...config, accountSelection, accountPools });
+      config.accountSelection = accountSelection;
+      config.accountPools = accountPools;
+      useLocal(agent);
+      if (!desktopAccount(agent)) bots.accountReady(agent);
+      return json(res, 200, { ok: true });
+    }
+
     // The desktop's Claude accounts (agents/claudeAccountsSync.ts): held
     // in memory only; a change of active token restarts the Claude
     // sessions here onto it.
     if (req.method === 'POST' && parts[1] === 'claude-accounts' && parts.length === 2) {
       const b = (await readJson(req)) as { activeId?: unknown; accounts?: unknown; limits?: unknown };
+      if (!desktopAccount('claude')) {
+        return json(res, 200, { ok: true, changed: false });
+      }
       adoptLimitMarks(b.limits);
       const accounts = (Array.isArray(b.accounts) ? b.accounts : [])
         .filter((a): a is { id: string; label: string; token: string } =>
           !!a && typeof a === 'object' && typeof (a as { id?: unknown }).id === 'string'
           && typeof (a as { token?: unknown }).token === 'string')
         .map((a) => ({ id: a.id, label: typeof a.label === 'string' ? a.label : a.id, token: a.token }));
-      const changed = setClaudeAccounts(accounts, typeof b.activeId === 'string' ? b.activeId : null);
-      if (changed) sessions.restartClaude();
+      const pool = subset('claude', accounts);
+      choices.claude = pool.map(({ id, label }) => ({ id, label }));
+      const changed = setClaudeAccounts(pool, desktopAccount('claude'));
+      if (changed) {
+        sessions.restartClaude();
+        bots.accountReady('claude');
+      }
       return json(res, 200, { ok: true, changed, active: activeClaudeAccount()?.label ?? null, limits: limitMarks() });
     }
 
@@ -140,6 +188,9 @@ export function createHostServer(opts: {
     // the same account does not — a session that needs it asks.
     if (req.method === 'POST' && parts[1] === 'codex-accounts' && parts.length === 2) {
       const b = (await readJson(req)) as { activeId?: unknown; accounts?: unknown; exhausted?: unknown };
+      if (!desktopAccount('codex')) {
+        return json(res, 200, { ok: true, changed: false });
+      }
       if (b.exhausted && typeof b.exhausted === 'object') noteCodexExhausted(b.exhausted as Record<string, number>);
       const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
       const accounts: CodexAccountSecret[] = (Array.isArray(b.accounts) ? b.accounts : [])
@@ -152,9 +203,15 @@ export function createHostServer(opts: {
           chatgptAccountId: a.chatgptAccountId as string,
           planType: str(a.planType) ? a.planType : null,
         }));
-      const change = setCodexAccounts(accounts, typeof b.activeId === 'string' ? b.activeId : null);
-      if (change === 'account') sessions.restartCodex();
-      return json(res, 200, { ok: true, changed: change !== null, active: activeCodexAccount()?.label ?? null, exhausted: exhaustedCodexAccounts() });
+      const pool = subset('codex', accounts);
+      choices.codex = pool.map(({ id, label }) => ({ id, label }));
+      const change = setCodexAccounts(pool, desktopAccount('codex'));
+      const changed = change !== null;
+      if (change === 'account') {
+        sessions.restartCodex();
+        bots.accountReady('codex');
+      }
+      return json(res, 200, { ok: true, changed, active: activeCodexAccount()?.label ?? null, exhausted: exhaustedCodexAccounts() });
     }
 
     if (req.method === 'GET' && parts[1] === 'info' && parts.length === 2) {
@@ -168,6 +225,10 @@ export function createHostServer(opts: {
         repos: config.repos,
         chats: sessions.list(),
         roster: sessions.rosterInfo(),
+        accounts: {
+          claude: { allowed: allowed('claude'), selected: config.accountSelection?.claude ?? 'local', active: activeClaudeAccount()?.label ?? null, choices: available('claude') },
+          codex: { allowed: allowed('codex'), selected: config.accountSelection?.codex ?? 'local', active: activeCodexAccount()?.label ?? null, choices: available('codex') },
+        },
         bots: bots.list(),
       };
       return json(res, 200, info);

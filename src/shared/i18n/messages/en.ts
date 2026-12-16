@@ -110,7 +110,7 @@ export const en = {
   'whatsNew.title': 'What’s new in PopBot',
   'whatsNew.f1.h': 'Bots that keep watch',
   'whatsNew.f1.p':
-    'Open the Bots tab beside Chats and give a bot a name, a machine and its orders. It lives on that host, keeps working with your computer off, and wakes on triggers: a label on a GitHub pull request, or a schedule. Each bot has its own GitHub identity, email and picture, can message the bots you allow, and answers when your chats ask it something.',
+    'Open the Bots tab beside Chats and give a bot a name, a machine and its orders. It lives on that host, keeps working with your computer off, and wakes on triggers: a labeled pull request, a Linear ticket, a Slack mention or a schedule. Each bot has its own GitHub identity, email and picture, can message the bots you allow, and answers when your chats ask it something.',
   'whatsNew.f2.h': 'Move chats and files between machines',
   'whatsNew.f2.p':
     'Move a chat to another machine from its ☰ menu: unpushed commits and uncommitted changes travel with it, and the repository is matched by name. Agents can also send a file of any size to a chat on another machine — the agent there has to accept it, it lands in ~/popbot/sent_files, and a dropped connection picks up where it stopped.',
@@ -296,7 +296,7 @@ export const en = {
   'bots.openFailed': 'Could not open the bot',
   'bots.watching': '{count} PRs',
   'bots.watchingTooltip': 'Pull requests this bot is watching',
-  'bots.lastLook': 'Last looked at GitHub',
+  'bots.lastLook': 'Last trigger check',
   'bots.conflicts': 'conflicts',
   'bots.state.idle': 'idle',
   'bots.state.working': 'working',
@@ -561,7 +561,7 @@ export const en = {
   'titlebar.account.row.refused': 'Sign-in refused',
   'titlebar.account.row.expired': 'Sign-in expired',
   'titlebar.account.row.unreadable': 'Can’t be read',
-  'titlebar.account.note': 'Pick an account to switch. Each chat moves over when it’s idle and keeps its conversation.',
+  'titlebar.account.note': 'Switch accounts on this computer. Choose remote accounts in Bots or in a remote chat.',
   'titlebar.account.noteNone': 'No other account can be switched to right now.',
   'titlebar.account.failed': 'Couldn’t switch: {error}',
   'titlebar.account.manage': 'Manage Claude accounts…',
@@ -1187,7 +1187,7 @@ export const en = {
   'prefs.agents.codexAccounts.line.many':
     'Every Codex chat runs on {name}, and PopBot moves to the next of your {count} accounts when it runs out of usage.',
   'prefs.agents.codexAccounts.line.none':
-    'Add an account and every Codex chat runs on it, here and on your hosts, with nothing to sign in on each computer.',
+    'Add an account and every Codex chat runs on it, on this computer, with nothing to sign in on each computer.',
   'prefs.agents.codexAccounts.line.noStore':
     'This computer has no secure place to keep a sign-in, so chats use the Codex sign-in on each computer.',
   'prefs.agents.codexAccounts.line.off':
@@ -1227,7 +1227,7 @@ export const en = {
   'prefs.agents.steer.descForced':
     'A message you send while Codex is working reaches it at its next step instead of waiting until it finishes, and Codex chats show how full their context is.',
   'prefs.agents.steer.forced':
-    'On because a Codex account is in use: Codex chats then run through Codex’s app server, here and on your hosts, whatever this switch says. It decides again once you stop using Codex accounts.',
+    'On because a Codex account is in use: Codex chats then run through Codex’s app server, on this computer, whatever this switch says. It decides again once you stop using Codex accounts.',
   'prefs.agents.steer.forcedSwitch': 'Steering is on while a Codex account is in use',
   'prefs.agents.steer.req.oldForced':
     'Not working on this computer: it has Codex CLI {version}, and Codex accounts need 0.153 or newer. Update Codex.',
@@ -1255,12 +1255,12 @@ export const en = {
   'prefs.accounts.lead.empty': 'Sign in once and every Claude chat stays signed in for a year.',
   'prefs.accounts.lead.noStore': 'Chats use the Claude sign-in on each computer, which expires about once a month.',
   'prefs.accounts.lead.one':
-    'Every Claude chat runs on {name}, here and on your hosts. Add a second account and PopBot switches to it when this one runs out of usage.',
+    'Every Claude chat runs on {name}, on this computer. Add a second account and PopBot switches to it when this one runs out of usage.',
   'prefs.accounts.lead.many':
-    'Every Claude chat runs on {name}, here and on your hosts. If it runs out of usage, PopBot moves them all to the next account that still has some.',
+    'Every Claude chat runs on {name}, on this computer. If it runs out of usage, PopBot moves them all to the next account that still has some.',
   'prefs.accounts.lead.othersOut':
-    'Every Claude chat runs on {name}, here and on your hosts. Your other accounts are out of usage, so if this one runs out too, chats stop until one is back.',
-  'prefs.accounts.lead.allOut': 'Every Claude chat runs on {name}, here and on your hosts.',
+    'Every Claude chat runs on {name}, on this computer. Your other accounts are out of usage, so if this one runs out too, chats stop until one is back.',
+  'prefs.accounts.lead.allOut': 'Every Claude chat runs on {name}, on this computer.',
   'prefs.accounts.lead.off':
     'Your accounts are saved, but chats aren’t using them. They use the Claude sign-in on each computer, which expires about once a month.',
   'prefs.accounts.alert.noStore':
@@ -1439,15 +1439,15 @@ export const en = {
   // lead sentence is rendered as markup by the pane.
   'prefs.section.codexAccounts': 'Codex accounts',
   'prefs.codexAccounts.title': 'Codex accounts',
-  'prefs.codexAccounts.lead.empty': 'Sign in with ChatGPT once and every Codex chat runs on that account, here and on your hosts.',
+  'prefs.codexAccounts.lead.empty': 'Sign in with ChatGPT once and every Codex chat runs on that account, on this computer.',
   'prefs.codexAccounts.lead.noStore': 'Codex chats use the Codex sign-in on each computer.',
   'prefs.codexAccounts.lead.one':
-    'Every Codex chat runs on {name}, here and on your hosts. Add a second account and PopBot switches to it when this one runs out of usage.',
+    'Every Codex chat runs on {name}, on this computer. Add a second account and PopBot switches to it when this one runs out of usage.',
   'prefs.codexAccounts.lead.many':
-    'Every Codex chat runs on {name}, here and on your hosts. If it runs out of usage, PopBot moves them all to the next account that still has some.',
+    'Every Codex chat runs on {name}, on this computer. If it runs out of usage, PopBot moves them all to the next account that still has some.',
   'prefs.codexAccounts.lead.othersOut':
-    'Every Codex chat runs on {name}, here and on your hosts. Your other accounts are out of usage, so if this one runs out too, chats stop until one is back.',
-  'prefs.codexAccounts.lead.allOut': 'Every Codex chat runs on {name}, here and on your hosts.',
+    'Every Codex chat runs on {name}, on this computer. Your other accounts are out of usage, so if this one runs out too, chats stop until one is back.',
+  'prefs.codexAccounts.lead.allOut': 'Every Codex chat runs on {name}, on this computer.',
   'prefs.codexAccounts.lead.off':
     'Your accounts are saved, but chats aren’t using them. Codex chats use the Codex sign-in on each computer.',
   'prefs.codexAccounts.alert.noStore':

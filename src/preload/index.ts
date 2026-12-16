@@ -319,6 +319,7 @@ const api: PopBotApi = {
     list: () => ipcRenderer.invoke(IpcChannel.HostsList),
     save: (input: SaveHostInput) => ipcRenderer.invoke(IpcChannel.HostsSave, input),
     remove: (id: string) => ipcRenderer.invoke(IpcChannel.HostsRemove, id),
+    account: (hostId: string, agent: 'claude' | 'codex', id: string, allowed: string[]) => ipcRenderer.invoke(IpcChannel.HostsAccount, hostId, agent, id, allowed),
     probe: (url: string, token: string) => ipcRenderer.invoke(IpcChannel.HostsProbe, url, token),
     branches: (hostId: string, repoId: string) => ipcRenderer.invoke(IpcChannel.HostsBranches, hostId, repoId),
     slots: (hostId: string, repoId: string) => ipcRenderer.invoke(IpcChannel.HostsSlots, hostId, repoId),
@@ -335,7 +336,7 @@ const api: PopBotApi = {
     save: (hostId: string, botId: string | null, input: HostBotInput) => ipcRenderer.invoke(IpcChannel.BotsSave, hostId, botId, input),
     kill: (hostId: string, botId: string) => ipcRenderer.invoke(IpcChannel.BotsKill, hostId, botId),
     action: (hostId: string, botId: string, action: 'wake' | 'pause' | 'resume' | 'reset') => ipcRenderer.invoke(IpcChannel.BotsAction, hostId, botId, action),
-    open: (hostId: string, botId: string) => ipcRenderer.invoke(IpcChannel.BotsOpen, hostId, botId),
+    open: (hostId: string, botId: string, runId?: string) => ipcRenderer.invoke(IpcChannel.BotsOpen, hostId, botId, runId),
   },
   updates: {
     onAvailable: (handler: (info: UpdateInfo) => void) => {

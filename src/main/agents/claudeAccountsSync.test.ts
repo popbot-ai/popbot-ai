@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The hosts PopBot knows, and what each answers to the accounts push.
-const hosts: Array<{ id: string; name: string; url: string; token: string }> = [];
+const hosts: Array<{ id: string; name: string; url: string; token: string; shareAccounts?: object }> = [];
 const answers: Record<string, () => unknown> = {};
 
 vi.mock('../diagLog', () => ({ dlog: () => undefined }));
@@ -29,8 +29,8 @@ describe('hosts too old to take accounts', () => {
 
   beforeEach(async () => {
     hosts.splice(0, hosts.length,
-      { id: 'h1', name: 'studio', url: 'http://studio', token: 't' },
-      { id: 'h2', name: 'laptop', url: 'http://laptop', token: 't' });
+      { id: 'h1', name: 'studio', shareAccounts: { claude: { ids: ['test'] } }, url: 'http://studio', token: 't' },
+      { id: 'h2', name: 'laptop', shareAccounts: { claude: { ids: ['test'] } }, url: 'http://laptop', token: 't' });
     answers.studio = fine;
     answers.laptop = fine;
     await pushClaudeAccountsNow();

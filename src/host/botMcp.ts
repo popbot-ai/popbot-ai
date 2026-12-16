@@ -37,7 +37,7 @@ function register(server: McpServer, bots: HostBots, caller: string): void {
     id: b.id,
     name: b.name,
     githubLogin: b.githubLogin,
-    triggers: b.triggers.map((t) => (t.kind === 'github' ? { github: t.repo ?? '(its repo)', labels: t.labels } : { schedule: t.schedule })),
+    triggers: b.triggers.map((t) => (t.kind === 'github' ? { github: t.repo ?? '(its repo)', labels: t.labels } : t.kind === 'cron' ? { schedule: t.schedule } : { kind: t.kind })),
     state: b.state,
     watching: b.watching.map((pr) => ({ repo: pr.repo, number: pr.number, title: pr.title, ci: pr.ci, decision: pr.decision })),
   }))));

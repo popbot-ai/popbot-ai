@@ -67,7 +67,7 @@ export function BotChatMenuItems({ chat, open, onPick, onDialog, onError }: {
         <i className={`fa-solid ${paused ? 'fa-play' : 'fa-pause'}`} aria-hidden="true" />
         {paused ? t('bots.menu.resume') : t('bots.menu.pause')}
       </button>
-      <button type="button" className="chat-menu-item" role="menuitem" disabled={!ready} title={t('bots.menu.resetTooltip')} onClick={() => act('reset')}>
+      <button type="button" className="chat-menu-item" role="menuitem" disabled={!ready || found?.bot.loop} title={t('bots.menu.resetTooltip')} onClick={() => act('reset')}>
         <i className="fa-solid fa-rotate-right" aria-hidden="true" />
         {t('bots.menu.reset')}
       </button>

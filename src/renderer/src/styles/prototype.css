@@ -6606,3 +6606,13 @@ textarea.input.bot-form-prompt {
 }
 .acct-switch-manage > i { width: 14px; font-size: 11px; color: var(--fg-2); text-align: center; }
 .acct-switch-manage:hover { background: var(--bg-3); color: var(--fg-0); }
+
+.loop-check { display: flex; gap: 8px; align-items: center; padding: 5px 0; color: var(--fg-1); font-size: 12px; cursor: pointer; }
+.loop-check input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--acc); }
+.loop-run { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 36px; width: 100%; text-align: left; font-size: 12px; color: var(--fg-1); }
+.loop-run:hover, .loop-run.focused { background: var(--bg-2); color: var(--fg-0); }
+.loop-run small { color: var(--fg-3); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.loop-run span { flex-shrink: 0; }
+.modal.host-account-form { width: 440px; }
+.host-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 10px; color: var(--fg-2); font-size: 11px; }
+.bot-trigger textarea.input { height: auto; width: 100%; resize: vertical; }

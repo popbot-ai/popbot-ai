@@ -11,6 +11,7 @@ import type { BotHostListing } from '@shared/ipc';
 import type { BotTrigger, HostBotInfo, HostBotInput } from '@shared/hostProtocol';
 import { DEFAULT_GITHUB_POLL_SECONDS } from '@shared/hostProtocol';
 import { BOT_TEMPLATES } from '@shared/botTemplates';
+import { slackManifest } from '@shared/slackManifest';
 import { exampleWakeText } from '@shared/botTriggers';
 import { useTranslation } from '../lib/i18n';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -101,6 +102,10 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   const reachable = hosts.filter((h) => h.reachable);
   const [hostId, setHostId] = useState(editing?.hostId ?? reachable[0]?.hostId ?? '');
   const [name, setName] = useState(editing?.bot.name ?? '');
+  const [loop, setLoop] = useState(editing ? !!editing.bot.loop : !!reachable[0]?.accounts);
+  const [idleMinutes, setIdleMinutes] = useState(editing?.bot.idleMinutes ?? 30);
+  const [loopAgent, setLoopAgent] = useState(editing?.bot.loopAgent ?? 'claude');
+  const [copied, setCopied] = useState('');
   const [prompt, setPrompt] = useState(editing?.bot.prompt ?? '');
   const [repoId, setRepoId] = useState(editing?.bot.repoId ?? '');
   const [githubLogin, setGithubLogin] = useState(editing?.bot.githubLogin ?? '');
@@ -130,7 +135,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
 
   const input = (patch: Partial<HostBotInput> = {}): HostBotInput => ({
     name: name.trim(),
-    prompt,
+    prompt, loop, loopAgent, idleMinutes,
     repoId: repoId || null,
     githubLogin: githubLogin.trim() || null,
     email: email.trim() || null,
@@ -185,8 +190,11 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   const addTrigger = (kind: BotTrigger['kind']): void => {
     const trigger: BotTrigger = kind === 'github'
       ? { id: newTriggerId(), kind: 'github', repo: null, labels: [], pollSeconds: DEFAULT_GITHUB_POLL_SECONDS }
+      : kind === 'linear' ? { id: newTriggerId(), kind, team: '', label: '', pollSeconds: 60, profile: 'DEFAULT', prompt: '', reply: false }
+      : kind === 'slack' ? { id: newTriggerId(), kind, botName: name, channels: [], users: [], profile: 'DEFAULT', enabled: false, prompt: '', reply: true }
       : { id: newTriggerId(), kind: 'cron', schedule: '0 9 * * 1-5', message: '' };
     setTriggers((prev) => [...prev, trigger]);
+    if (kind === 'slack' || kind === 'cron') void apply({ triggers: [...triggers, trigger] });
     setAddOpen(false);
     // A new GitHub trigger has no labels yet; it is applied once it does.
     setTimeout(() => listEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 0);
@@ -216,7 +224,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                 block
                 value={hostId}
                 placeholder={t('bots.form.noHosts')}
-                onChange={(id) => { setHostId(id); setRepoId(''); }}
+                onChange={(id) => { setHostId(id); setRepoId(''); setLoop(!!hosts.find(h => h.hostId === id)?.accounts); }}
                 options={hosts.map((h) => ({
                   id: h.hostId,
                   label: h.hostName,
@@ -238,6 +246,25 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
               onKeyDown={(e) => { if (e.key === 'Enter') void apply(); }}
             />
           </div>
+          <div className="field">
+            <label>Run mode</label>
+            <label className="loop-check"><input type="checkbox" checked={loop} disabled={!host?.accounts}
+              onChange={e => { setLoop(e.target.checked); void apply({ loop: e.target.checked }); }} />New chat on trigger (loop)</label>
+            {host?.accounts && <select className="input" aria-label="Bot agent" value={loopAgent} onChange={e => {
+              const agent = e.target.value === 'codex' ? 'codex' : 'claude';
+              setLoopAgent(agent); void apply({ loopAgent: agent });
+            }}><option value="claude">Claude</option><option value="codex">Codex</option></select>}
+          </div>
+          {loop && <div className="field"><label>Close after</label><div className="bot-trigger-inline">
+            <input className="input" type="number" min={1} value={idleMinutes}
+              onChange={e => setIdleMinutes(Number(e.target.value))} onBlur={() => {
+                const minutes = Math.max(1, Math.floor(idleMinutes) || 30);
+                setIdleMinutes(minutes); void apply({ idleMinutes: minutes });
+              }} /> minutes idle
+          </div></div>}
+          {loop && <div className="bot-form-hint indented">Each activation opens a numbered chat with these instructions and the trigger prompt. A final line of *****TASK COMPLETE***** closes the chat. Only connect trusted sources. These agents can run tools unattended.</div>}
+          {!loop && <div className="bot-form-hint indented">All triggers share one persistent chat and its context. Use separate chats for unrelated audiences.</div>}
+          {!host?.accounts && <div className="bot-form-hint indented">Update the host to enable numbered chats, Linear and Slack.</div>}
           <div className="field">
             <label>{t('bots.form.picture')}</label>
             <div className="bot-form-avatar-row">
@@ -396,8 +423,8 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
           {triggers.map((trigger) => (
             <div className="bot-trigger" key={trigger.id}>
               <div className="bot-trigger-head">
-                <i className={trigger.kind === 'github' ? 'fa-brands fa-github' : 'fa-regular fa-clock'} />
-                <span>{trigger.kind === 'github' ? t('bots.trigger.github') : t('bots.trigger.cron')}</span>
+                <i className={trigger.kind === 'github' ? 'fa-brands fa-github' : trigger.kind === 'slack' ? 'fa-brands fa-slack' : trigger.kind === 'linear' ? 'fa-solid fa-ticket' : 'fa-regular fa-clock'} />
+                <span>{trigger.kind === 'linear' ? 'Linear tickets' : trigger.kind === 'slack' ? 'Slack mentions & replies' : trigger.kind === 'github' ? t('bots.trigger.github') : t('bots.trigger.cron')}</span>
                 <span style={{ flex: 1 }} />
                 <button className="bot-trigger-delete" title={t('bots.trigger.delete')} onClick={() => removeTrigger(trigger.id)}>
                   <i className="fa-regular fa-trash-can" />
@@ -441,7 +468,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                     </div>
                   </div>
                 </>
-              ) : (
+              ) : trigger.kind === 'cron' ? (
                 <>
                   <div className="field">
                     <label>{t('bots.trigger.schedule')}</label>
@@ -467,10 +494,51 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                     />
                   </div>
                 </>
+              ) : (
+                <>
+                  <div className="field"><label>Host profile</label><input className="input" value={trigger.profile}
+                    onChange={e => setTrigger(trigger.id, { ...trigger, profile: e.target.value.toUpperCase() })} onBlur={() => void apply()} /></div>
+                  <div className="bot-form-hint indented">Set POPBOT_LOOP_{trigger.profile || 'DEFAULT'}_{trigger.kind === 'linear' ? 'LINEAR_KEY' : 'SLACK_APP_TOKEN and the matching SLACK_BOT_TOKEN'} on the host.</div>
+                  {trigger.kind === 'linear' ? <>
+                    <div className="field"><label>Team key</label><input className="input" value={trigger.team} placeholder="ENG"
+                      onChange={e => setTrigger(trigger.id, { ...trigger, team: e.target.value })} onBlur={() => void apply()} /></div>
+                    <div className="field"><label>Issue label</label><input className="input" value={trigger.label} placeholder="ready-for-bot"
+                      onChange={e => setTrigger(trigger.id, { ...trigger, label: e.target.value })} onBlur={() => void apply()} /></div>
+                    <div className="field"><label>Poll seconds</label><input className="input" type="number" min={15} value={trigger.pollSeconds}
+                      onChange={e => setTrigger(trigger.id, { ...trigger, pollSeconds: Number(e.target.value) })} onBlur={() => void apply()} /></div>
+                    <div className="bot-form-hint indented">The first check starts a chat for every matching open ticket.</div>
+                  </> : <>
+                    <div className="field"><label>Slack bot name</label><input className="input" value={trigger.botName}
+                      onChange={e => setTrigger(trigger.id, { ...trigger, botName: e.target.value })} onBlur={() => void apply()} /></div>
+                    <div className="field"><label>Channel IDs</label><ListField value={trigger.channels} placeholder="C0123456789, C9876543210"
+                      onChange={channels => setTrigger(trigger.id, { ...trigger, channels })} onCommit={() => void apply()} /></div>
+                    <div className="field"><label>Trusted user IDs</label><ListField value={trigger.users} placeholder="U0123456789"
+                      onChange={users => setTrigger(trigger.id, { ...trigger, users })} onCommit={() => void apply()} /></div>
+                    <div className="bot-trigger-inline">
+                      <button className="btn sm" onClick={() => void navigator.clipboard.writeText(slackManifest(trigger.botName || name))
+                        .then(() => setCopied(trigger.id)).catch(() => setVerdict({ kind: 'error', text: 'Could not copy the Slack manifest.' }))}>
+                        {copied === trigger.id ? 'Manifest copied' : 'Copy Slack manifest'}
+                      </button>
+                      <button className="btn ghost sm" onClick={() => window.open('https://api.slack.com/apps', '_blank')}>Open Slack apps ↗</button>
+                    </div>
+                    <div className="bot-form-hint">Create an app from the manifest, install it and generate an app token with connections:write. Invite the bot to a listed channel and @mention it in a thread.</div>
+                    <button type="button" className="btn sm" disabled={!trigger.enabled && (!trigger.channels.length || !trigger.users.length || !trigger.botName.trim())}
+                      onClick={() => setTrigger(trigger.id, { ...trigger, enabled: !trigger.enabled }, true)}>
+                      <i className="fa-brands fa-slack" /> {trigger.enabled ? 'Deactivate Slackbot' : editing ? 'Activate Slackbot' : 'Activate when created'}
+                    </button>
+                  </>}
+                  <label className="loop-check"><input type="checkbox" checked={trigger.reply}
+                    onChange={e => setTrigger(trigger.id, { ...trigger, reply: e.target.checked }, true)} />
+                    {trigger.kind === 'slack' ? 'Send answers to the Slack thread' : 'Post the final answer as a Linear comment'}</label>
+                </>
               )}
+              {trigger.kind !== 'cron' && <div className="field stack"><label>Activation prompt</label>
+                <textarea className="input" rows={3} value={trigger.prompt ?? ''} placeholder="Additional instructions for this trigger"
+                  onChange={e => setTrigger(trigger.id, { ...trigger, prompt: e.target.value })} onBlur={() => void apply()} />
+              </div>}
               <div className="bot-trigger-sends">
                 <div className="bot-trigger-sends-label">
-                  {trigger.kind === 'github' ? t('bots.trigger.sendsGithub') : t('bots.trigger.sendsCron')}
+                  {trigger.kind === 'github' ? t('bots.trigger.sendsGithub') : trigger.kind === 'cron' ? t('bots.trigger.sendsCron') : 'Example event'}
                 </div>
                 <pre>{exampleWakeText(trigger, fallbackRepo)}</pre>
               </div>
@@ -489,6 +557,10 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                 <button className="git-menu-item" onClick={() => addTrigger('github')}>
                   <i className="fa-brands fa-github" /> {t('bots.trigger.github')}
                 </button>
+                {host?.accounts && <>
+                  <button className="git-menu-item" onClick={() => addTrigger('linear')}><i className="fa-solid fa-ticket" /> Linear tickets</button>
+                  <button className="git-menu-item" onClick={() => addTrigger('slack')}><i className="fa-brands fa-slack" /> Slack mentions</button>
+                </>}
                 <button className="git-menu-item" onClick={() => addTrigger('cron')}>
                   <i className="fa-regular fa-clock" /> {t('bots.trigger.cron')}
                 </button>

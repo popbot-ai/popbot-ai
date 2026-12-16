@@ -1,11 +1,5 @@
-/**
- * Every host runs its Claude chats and bots on the desktop's active Claude
- * account (claudeAccounts.ts). The accounts go to each host at launch,
- * whenever they change, and again every PUSH_EVERY_MS — a host keeps them
- * only in memory, so one that restarted gets them back within minutes;
- * until then it uses its own CLAUDE_CODE_OAUTH_TOKEN, if set. The host
- * acts only when what it holds actually changes.
- */
+/** Refresh only the accounts explicitly assigned to each host. The host
+ *  owns its active choice. Tokens are held in memory on that machine. */
 import { listHosts } from '../persistence/hosts';
 import { dlog } from '../diagLog';
 import { hostRequest, HostRequestError } from './hostClient';
@@ -51,9 +45,15 @@ export async function pushClaudeAccountsNow(): Promise<void> {
 }
 
 async function pushAll(): Promise<void> {
-  const body = { ...claudeAccountSecrets(), limits: limitMarks() };
-  const hosts = listHosts();
+  const all = { ...claudeAccountSecrets(), limits: limitMarks() };
+  const hosts = listHosts().filter(h => h.shareAccounts?.claude?.ids.length);
   await Promise.all(hosts.map(async (host) => {
+    const pool = host.shareAccounts!.claude!;
+    const body = {
+      accounts: all.accounts.filter(a => pool.ids.includes(a.id)),
+      activeId: pool.activeId,
+      limits: Object.fromEntries(Object.entries(all.limits).filter(([key]) => pool.ids.includes(key.split('/')[0]))),
+    };
     let outcome: string;
     let tooOld = false;
     try {

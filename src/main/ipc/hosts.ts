@@ -6,10 +6,15 @@
 import { ipcMain } from 'electron';
 import { IpcChannel, type HostProbeResult, type SaveHostInput } from '@shared/ipc';
 import { AgentHost } from '../agents/AgentHost';
-import { endHostSession, hostBranches, hostSlots, probeHost, releaseHostWorkspace, removeHostRepo, saveHostRepo } from '../agents/hostClient';
+import { hostRequest, endHostSession, hostBranches, hostSlots, probeHost, releaseHostWorkspace, removeHostRepo, saveHostRepo } from '../agents/hostClient';
 import { getChat, setChatHost } from '../persistence/chats';
 import type { HostRepo } from '@shared/hostProtocol';
 import { getHost, listHosts, removeHost, saveHost } from '../persistence/hosts';
+import { setLocalClaudePool } from '../agents/claudeAccounts';
+import { setLocalCodexPool } from '../agents/codexAccounts';
+import { setSetting } from '../persistence/settings';
+import { pushClaudeAccountsNow } from '../agents/claudeAccountsSync';
+import { pushCodexAccountsNow } from '../agents/codexAccountsSync';
 import { appendMessage } from '../persistence/messages';
 import { forgetChatLiveness } from './closedLiveness';
 import { dlog } from '../diagLog';
@@ -29,6 +34,28 @@ export function registerHostsHandlers(): void {
 
   ipcMain.handle(IpcChannel.HostsRemove, (_e, id: string) => {
     if (typeof id === 'string') removeHost(id);
+  });
+
+  ipcMain.handle(IpcChannel.HostsAccount, async (_e, hostId: string, agent: string, id: string, ids: string[]) => {
+    try {
+      if (agent !== 'claude' && agent !== 'codex') throw new Error('Unknown provider');
+      if (!Array.isArray(ids) || (id !== 'local' && !ids.includes(id))) throw new Error('Select an allowed account');
+      if (!hostId) {
+        (agent === 'claude' ? setLocalClaudePool : setLocalCodexPool)(ids, id === 'local' ? null : id);
+        return { ok: true };
+      }
+      const host = getHost(hostId);
+      if (!host) throw new Error('Unknown host');
+      const share = id !== 'local' && !id.startsWith('host:');
+      await hostRequest(host, 'POST', '/v1/account-selection', { agent, id, ids }, 15_000);
+      const current = getHost(hostId);
+      if (!current || current.url !== host.url || current.token !== host.token) throw new Error('Host changed');
+      setSetting('host-share:' + host.id, { ...current.shareAccounts, [agent]: share ? { ids, activeId: id } : undefined });
+      if (share) await (agent === 'claude' ? pushClaudeAccountsNow() : pushCodexAccountsNow());
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   });
 
   ipcMain.handle(IpcChannel.HostsProbe, async (_e, url: string, token: string): Promise<HostProbeResult> => {
