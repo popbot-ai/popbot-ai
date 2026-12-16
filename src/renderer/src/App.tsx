@@ -735,8 +735,8 @@ export default function App(): JSX.Element {
   }, [pendingScrollId, chats]);
 
   /** Show a bot's chat as a column. Its host keeps running it either way. */
-  const openBot = async (hostId: string, botId: string): Promise<void> => {
-    const res = await window.popbot.bots.open(hostId, botId);
+  const openBot = async (hostId: string, botId: string, runId?: string): Promise<void> => {
+    const res = await window.popbot.bots.open(hostId, botId, runId);
     if (!res.ok) {
       setBusy({ message: t('bots.openFailed'), detail: res.error, error: true });
       return;
@@ -1662,7 +1662,7 @@ export default function App(): JSX.Element {
           <PanelB
             chats={chatListFixtures}
             inactive={inactiveFixtures}
-            onOpenBot={(hostId, botId) => void openBot(hostId, botId)}
+            onOpenBot={openBot}
             focusedId={focusedId ?? ''}
             setFocusedId={scrollToChat}
             onOpenInactive={async (id) => {

@@ -43,6 +43,16 @@ describe('Claude accounts, stored', () => {
     accounts.loadClaudeAccounts();
   });
 
+  it('keeps remote-only accounts in the master list and outside local failover', () => {
+    accounts.addClaudeAccount('Local', 'tok-local');
+    accounts.addClaudeAccount('Remote', 'tok-remote');
+    accounts.setLocalClaudePool([id('Local')], id('Local'));
+    expect(accounts.claudeAccountSecrets().accounts).toHaveLength(2);
+    expect(accounts.listClaudeAccounts().find(a => a.label === 'Remote')?.localExcluded).toBe(true);
+    expect(accounts.failOverClaudeAccount(id('Local'), soon()).kind).toBe('none-left');
+    expect(() => accounts.setActiveClaudeAccount(id('Remote'))).toThrow(/Assign/);
+  });
+
   it('shows as in use the account the chats moved to, and stores that', () => {
     accounts.addClaudeAccount('Work', 'tok-work');
     accounts.addClaudeAccount('Home', 'tok-home');

@@ -228,7 +228,7 @@ export function localPopbotHandlers(d: LocalPopbotDeps): PopbotToolHandlers {
         chatId: b.chatId,
         state: b.state,
         githubLogin: b.githubLogin,
-        triggers: b.triggers.map((t) => (t.kind === 'github' ? { github: t.repo, labels: t.labels } : { schedule: t.schedule })),
+        triggers: b.triggers.map((t) => (t.kind === 'github' ? { github: t.repo, labels: t.labels } : t.kind === 'cron' ? { schedule: t.schedule } : { kind: t.kind })),
         watching: b.watching.map((pr) => ({ repo: pr.repo, number: pr.number, title: pr.title, ci: pr.ci, decision: pr.decision })),
         lastError: b.lastError,
       }));

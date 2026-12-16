@@ -219,7 +219,7 @@ interface PanelBProps {
    *  the same ChatRow as the regular lists. */
   toFixture: (r: ChatRecord) => Chat;
   /** Show a bot's chat as a column (the Bots tab). */
-  onOpenBot: (hostId: string, botId: string) => void;
+  onOpenBot: (hostId: string, botId: string, runId?: string) => void;
 }
 
 const REMOVE_ANIM_MS = 220;

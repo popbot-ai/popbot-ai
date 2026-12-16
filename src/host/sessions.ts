@@ -29,7 +29,7 @@ import { CodexBackend } from '../main/agents/CodexBackend';
 import { activeCodexAccountId, activeCodexAuth, failOverCodexFromExhausted } from '../main/agents/codexAuth';
 import type { AgentSession } from '../main/agents/types';
 import { dlog } from '../main/diagLog';
-import { activeClaudeToken, failOverFromExhausted, noteModelLimit } from '../main/agents/claudeAuth';
+import { activeClaudeAccountId, activeClaudeToken, failOverFromExhausted, noteModelLimit } from '../main/agents/claudeAuth';
 import { ChatRoster } from './chatRoster';
 import type { HostConfig } from './config';
 import { FrameLog } from './frameLog';
@@ -52,6 +52,7 @@ type McpAnswer = Omit<HostMcpResponse, 'id'>;
  * checkout, its context, its GitHub identity and its tools.
  */
 export interface BotSpawn {
+  agent?: 'claude' | 'codex';
   /** The bot's own checkout (made on first use). */
   cwd(): Promise<string>;
   /** The native session of the task it is on; null starts a clean one. */
@@ -80,6 +81,8 @@ export interface BotHooks {
   logPathFor(chatId: string): string | null;
   /** The chat's turn ended — or its session did. */
   idle(chatId: string): void;
+  observe?(chatId: string, event: AgentEvent): void;
+  accountReady?(agent: 'claude' | 'codex'): void;
 }
 
 /** A frame before its seq is assigned (Omit over a union would collapse
@@ -276,10 +279,14 @@ export class HostSessions {
   /** Start (or restart) the chat's session. A live one is disposed first. */
   async spawn(chatId: string, body: HostSpawnBody, by: 'desktop' | 'host' = 'desktop'): Promise<HostSpawnResult> {
     const prior = this.chats.get(chatId);
-    if (prior) {
-      await prior.session.dispose().catch(() => undefined);
-    }
     const bot = this.bots?.spawnFor(chatId) ?? null;
+    if (!bot && chatId.startsWith('chat_run_')) throw new HostError(410, 'This loop chat has closed');
+    const isCodex = bot ? bot.agent === 'codex' : body.agent === 'codex';
+    const selected = this.config.accountSelection?.[isCodex ? 'codex' : 'claude'];
+    if (selected && selected !== 'local' && !(isCodex ? activeCodexAccountId() : activeClaudeAccountId())) {
+      throw new HostError(503, 'Waiting for the selected host account. Check its sign-in or connect the assigning desktop.');
+    }
+    if (prior) await prior.session.dispose().catch(() => undefined);
     if (!bot) this.roster.spawned(chatId, body, by);
     const workspace = bot
       ? { cwd: await bot.cwd(), kind: 'root' as const, slotId: null, branch: null }
@@ -309,7 +316,7 @@ export class HostSessions {
       busy: false,
       lastAsk: null,
       token: {},
-      claude: bot ? true : body.agent !== 'codex',
+      claude: !isCodex,
       restartAfterTurn: false,
     };
     const token = live.token;
@@ -317,11 +324,10 @@ export class HostSessions {
     this.chats.set(chatId, live);
     // Frames of this session start after this seq.
     const startSeq = live.seq;
-    const isCodex = !bot && body.agent === 'codex';
     // Codex on one of the desktop's accounts needs the app-server: it is
     // the engine that can be handed an account's token (codexAuth.ts).
     // Without an account, the exec engine and this computer's own sign-in.
-    const backend = isCodex ? (activeCodexAuth() ? CodexAppServerBackend : CodexBackend) : ClaudeBackend;
+    const backend = isCodex ? (bot || activeCodexAuth() ? CodexAppServerBackend : CodexBackend) : ClaudeBackend;
     const popbotMcp = !bot && body.popbotMcp && this.mcpUrlFor ? this.mcpUrlFor(chatId) : null;
     const mcpServers = bot
       ? bot.mcpServers
@@ -339,7 +345,15 @@ export class HostSessions {
       pathToCodexExecutable: this.cli.codex,
       ...(mcpServers ? { mcpServers } : {}),
       ...(bot ? { env: bot.env, appendSystemPrompt: bot.appendSystemPrompt } : {}),
-      onEvent: (event: AgentEvent) => { if (current()) this.push(chatId, { kind: 'event', event }); },
+      onEvent: (event: AgentEvent) => {
+        if (!current()) return;
+        if (event.type === 'usage-limit') {
+          // A host-specific limit must never switch the desktop account.
+          this.noteTurn(chatId, live, event);
+          return;
+        }
+        this.push(chatId, { kind: 'event', event });
+      },
       onSessionId: (sessionId) => {
         if (!current()) return;
         if (bot) bot.onSessionId(sessionId);
@@ -548,6 +562,7 @@ export class HostSessions {
 
   /** Track whether a turn is in flight, and tell the bots when one ends. */
   private noteTurn(chatId: string, live: LiveChat, event: AgentEvent): void {
+    if (chatId.startsWith('chat_run_') || chatId.startsWith('chat_bot_')) this.bots?.observe?.(chatId, event);
     // The account ran out of usage: move every Claude session here to the
     // next account that has some — at once, so loops carry on even with
     // no desktop around (it does the same when it is, and they agree).
@@ -558,6 +573,7 @@ export class HostSessions {
         const outcome = failOverCodexFromExhausted(event.accountId, event.resetsAt);
         dlog('host.codex-usage-limit', { chatId, outcome: outcome.kind, ...(outcome.kind === 'switched' ? { to: outcome.toLabel } : {}) });
         if (activeCodexAccountId() !== was) this.restartCodex();
+        if (outcome.kind === 'switched') live.restartAfterTurn = true;
         return;
       }
       if (event.model) {
@@ -571,6 +587,7 @@ export class HostSessions {
       const outcome = failOverFromExhausted(event.accountId, event.resetsAt);
       dlog('host.claude-usage-limit', { chatId, outcome: outcome.kind, ...(outcome.kind === 'switched' ? { to: outcome.toLabel } : {}) });
       if (activeClaudeToken() !== before) this.restartClaude();
+      if (outcome.kind === 'switched') live.restartAfterTurn = true;
       return;
     }
     if (event.type === 'turn-start') {
@@ -584,7 +601,10 @@ export class HostSessions {
       this.bots?.idle(chatId);
       if (live.restartAfterTurn) {
         live.restartAfterTurn = false;
-        setTimeout(() => void this.dispose(chatId), 0);
+        setTimeout(() => {
+          if (this.chats.get(chatId) !== live) return;
+          void this.dispose(chatId).then(() => this.bots?.accountReady?.(live.claude ? 'claude' : 'codex'));
+        }, 0);
       }
     }
   }

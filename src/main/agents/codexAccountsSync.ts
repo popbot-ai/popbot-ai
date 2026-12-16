@@ -1,15 +1,5 @@
-/**
- * Every host runs its Codex chats on the desktop's active Codex account
- * (codexAccounts.ts). What goes to a host is each account's ACCESS token
- * — good for about ten days — never the sign-in itself: a sign-in that
- * two computers both renewed would be refused on one of them. The
- * desktop renews, and sends the newer token along.
- *
- * As for Claude accounts (claudeAccountsSync.ts): at launch, whenever
- * the accounts change, and again every PUSH_EVERY_MS — a host keeps them
- * only in memory, so one that restarted gets them back within minutes;
- * until then its Codex chats use that computer's own Codex sign-in.
- */
+/** Refresh only the accounts explicitly assigned to each host. The host
+ *  owns its active choice. Tokens are held in memory on that machine. */
 import { listHosts } from '../persistence/hosts';
 import { dlog } from '../diagLog';
 import { hostRequest, HostRequestError } from './hostClient';
@@ -61,9 +51,15 @@ async function pushAll(): Promise<void> {
   const secrets = codexAccountSecrets();
   if (secrets.accounts.length === 0 && !everSent) return;
   everSent = true;
-  const body = { ...secrets, exhausted: exhaustedCodexAccounts() };
-  const hosts = listHosts();
+  const all = { ...secrets, exhausted: exhaustedCodexAccounts() };
+  const hosts = listHosts().filter(h => h.shareAccounts?.codex?.ids.length);
   await Promise.all(hosts.map(async (host) => {
+    const pool = host.shareAccounts!.codex!;
+    const body = {
+      accounts: all.accounts.filter(a => pool.ids.includes(a.id)),
+      activeId: pool.activeId,
+      exhausted: Object.fromEntries(Object.entries(all.exhausted).filter(([key]) => pool.ids.includes(key.split('/')[0]))),
+    };
     let outcome: string;
     let tooOld = false;
     try {

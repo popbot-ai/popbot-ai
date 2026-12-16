@@ -2050,7 +2050,7 @@ class AgentHostImpl {
     // (claudeAccounts.ts); the turn that hit the limit is replayed there.
     if (event.type === 'usage-limit') {
       const limited = getChat(event.chatId);
-      if (limited && !limited.cloud) {
+      if (limited && !limited.cloud && !limited.host) {
         // Each agent has its own accounts: a Codex chat's limit moves the
         // Codex chats, a Claude chat's the Claude ones.
         const codex = limited.agent === 'codex';
@@ -2078,11 +2078,12 @@ class AgentHostImpl {
       return;
     }
     if (event.type === 'error' && event.usageLimit) {
-      const codex = getChat(event.chatId)?.agent === 'codex';
+      const chat = getChat(event.chatId);
+      const codex = chat?.agent === 'codex';
       const outcome = this.usageOutcome.get(event.chatId)
         // No limit was reported for this error, or it was already acted on:
         // nothing says which limit, so no Claude account is marked for it.
-        ?? (codex ? failOverCodexAccount(null, null) : { kind: 'no-accounts' as const });
+        ?? (codex && !chat?.host ? failOverCodexAccount(null, null) : { kind: 'no-accounts' as const });
       this.usageOutcome.delete(event.chatId);
       if (outcome.kind === 'switched') {
         this.usageRetry.add(event.chatId);

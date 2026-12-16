@@ -115,9 +115,20 @@ export function codexAccountSecrets(): { activeId: string | null; accounts: Code
 
 /** Put what is stored into memory. A move made there (the active account
  *  is out of usage) is stored too, as for Claude accounts. */
+export function setLocalCodexPool(ids: string[], id: string | null): void {
+  setSetting(KEY + '.localPool', ids);
+  save({ ...stored(), activeId: id });
+}
+
+function localPool(): string[] | null {
+  return getSetting<string[]>(KEY + '.localPool');
+}
+
 function intoMemory(s: Stored): void {
   const secrets = codexAccountSecrets();
-  setCodexAccounts(secrets.accounts, secrets.activeId);
+  const pool = localPool();
+  const allowed = pool ? secrets.accounts.filter(a => pool.includes(a.id)) : secrets.accounts;
+  setCodexAccounts(allowed, pool && secrets.activeId && !pool.includes(secrets.activeId) ? allowed[0]?.id ?? null : secrets.activeId);
   const activeId = activeCodexAccountId();
   if (activeId && activeId !== s.activeId) setSetting(KEY, { ...s, activeId });
 }
@@ -149,7 +160,9 @@ export function listCodexAccounts(): CodexAccountInfo[] {
   const out = exhaustedCodexAccounts();
   const activeId = activeCodexAccountId();
   const refused = new Set(refusedCodexAccounts());
+  const pool = localPool();
   return s.accounts.map((a) => ({
+    ...(pool && !pool.includes(a.id) ? { localExcluded: true } : {}),
     id: a.id,
     label: a.label,
     email: a.email,
@@ -224,6 +237,8 @@ export function removeCodexAccount(id: string): void {
 /** Make an account the one every Codex chat runs on (null: this
  *  computer's own Codex sign-in). */
 export function setActiveCodexAccount(id: string | null): void {
+  const pool = localPool();
+  if (id && pool && !pool.includes(id)) throw new Error('Assign this account to this computer first');
   const s = stored();
   if (id !== null && !s.accounts.some((a) => a.id === id)) throw new Error(`no account ${id}`);
   if (s.activeId === id) return;

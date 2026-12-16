@@ -190,3 +190,5 @@ PopBot's interface is fully localized.
 ---
 
 See the **[Feature & Workflow Guide](GUIDE.md)** for how these settings play out in real workflows.
+
+See [Remote bots and host accounts](BOTS.md) for trigger setup, Slack installation and per-machine Claude and Codex selection.

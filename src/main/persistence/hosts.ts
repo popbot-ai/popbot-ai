@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { HostRecord } from '@shared/persistence';
 import type { SaveHostInput } from '@shared/ipc';
+import { getSetting, setSetting } from './settings';
 import { db } from './db';
 
 interface HostRow {
@@ -16,7 +17,8 @@ interface HostRow {
 }
 
 function rowToRecord(r: HostRow): HostRecord {
-  return { id: r.id, name: r.name, url: r.url, token: r.token, createdAt: r.created_at };
+  const shareAccounts = getSetting<HostRecord['shareAccounts']>('host-share:' + r.id) ?? {};
+  return { shareAccounts, id: r.id, name: r.name, url: r.url, token: r.token, createdAt: r.created_at };
 }
 
 export function listHosts(): HostRecord[] {
@@ -40,6 +42,8 @@ export function saveHost(input: SaveHostInput): HostRecord {
   const url = input.url.trim().replace(/\/+$/, '');
   const token = input.token.trim();
   if (input.id) {
+    const prior = getHost(input.id);
+    if (prior && (prior.url !== url || prior.token !== token)) setSetting('host-share:' + input.id, {});
     db()
       .prepare('UPDATE hosts SET name = ?, url = ?, token = ?, updated_at = ? WHERE id = ?')
       .run(name, url, token, now, input.id);
@@ -58,5 +62,6 @@ export function saveHost(input: SaveHostInput): HostRecord {
 /** Remove a host. Chats made on it keep their host info (the chip still
  *  names it) but can no longer reach it. */
 export function removeHost(id: string): void {
+  setSetting('host-share:' + id, {});
   db().prepare('DELETE FROM hosts WHERE id = ?').run(id);
 }

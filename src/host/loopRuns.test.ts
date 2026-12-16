@@ -1,0 +1,139 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { botChatId, type SlackTrigger } from '@shared/hostProtocol';
+import type { SpawnOpts } from '../main/agents/types';
+import { HostBots } from './bots';
+import { defaultConfig } from './config';
+import { HostSessions } from './sessions';
+import type { HostWorkspaces } from './workspaces';
+import { finalAnswer } from './loopRuns';
+import { type SlackMessage, tickets, comment, replyInThread } from './loopIntegrations';
+import { takeHostAccounts } from './hostAccounts';
+
+const agents = new Map<string, SpawnOpts>();
+const prompts = new Map<string, string[]>();
+let incoming: (profile: string, event: SlackMessage) => void;
+vi.mock('../main/agents/ClaudeBackend', () => ({
+  ClaudeBackend: { spawn(opts: SpawnOpts) {
+    agents.set(opts.chatId, opts);
+    return {
+      isAlive: () => true, dispose: async () => undefined,
+      sendUser: async (text: string) => prompts.set(opts.chatId, [...prompts.get(opts.chatId) ?? [], text]),
+    };
+  } },
+}));
+vi.mock('./loopIntegrations', async original => ({
+  ...await original<typeof import('./loopIntegrations')>(),
+  SlackSockets: class {
+    sync(_profiles: unknown, callback: typeof incoming) { incoming = callback; }
+    stop() {}
+    isConnected() { return true; }
+  },
+  tickets: vi.fn(), comment: vi.fn(), replyInThread: vi.fn(),
+}));
+
+const slack: SlackTrigger = { id: 's', kind: 'slack', botName: 'Scout', enabled: true, profile: 'WORK',
+  channels: ['C'], users: ['U'], prompt: 'Answer concisely', reply: true };
+const mention = { type: 'app_mention', channel: 'C', user: 'U', text: 'Hello', ts: '1' };
+function end(chatId: string, ...parts: string[]): void {
+  const send = agents.get(chatId)!.onEvent;
+  for (const delta of parts) send({ type: 'text-delta', ts: Date.now(), chatId, messageId: 'm', delta });
+  send({ type: 'session-status', chatId, status: 'idle', ts: Date.now() });
+}
+let bots: HostBots;
+function host(dir = mkdtempSync(join(tmpdir(), 'popbot-loop-'))) {
+  const config = { ...defaultConfig(), workspacesDir: dir };
+  const sessions = new HostSessions(config, { claude: null, codex: null }, {} as HostWorkspaces);
+  bots = new HostBots(config, join(dir, 'config.json'), sessions);
+  sessions.useBots(bots);
+  return { sessions, config, runs: () => bots.list()[0].runs! };
+}
+afterEach(() => {
+  bots?.stop(); agents.clear(); prompts.clear(); vi.clearAllMocks();
+});
+
+describe('trigger chats', () => {
+  it('keeps the scheduler separate, numbers simultaneous chats, closes only idle or completed runs', async () => {
+    const { runs, sessions, config } = host();
+    bots.save(null, { name: 'Scout', loop: true, prompt: 'Check builds', idleMinutes: 2,
+      triggers: ['first', 'second', 'third'].map(message => ({ kind: 'cron', schedule: '0 9 * * *', id: message, message })) });
+    expect(agents.size).toBe(0);
+    const nine = new Date(2026, 8, 8, 9);
+    bots['runCron'](nine);
+    bots['runCron'](nine);
+    await vi.waitFor(() => expect(prompts.size).toBe(3));
+    expect(runs().map(r => r.name)).toEqual(['Scout #1', 'Scout #2', 'Scout #3']);
+    const [a, b, c] = runs().map(r => r.chatId);
+    expect(agents.get(a)?.cwd).not.toBe(agents.get(b)?.cwd);
+    expect(agents.get(a)?.appendSystemPrompt).toContain('Check builds');
+    expect(prompts.get(a)?.[0]).toContain('first');
+    end(a, 'Done\n*****TASK', ' COMPLETE*****');
+    end(b, 'Still waiting');
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
+    expect(sessions.get(a)).toBeUndefined();
+    const later = new Date(Date.now() + 180000);
+    later.setMinutes(30 + (later.getMinutes() % 30));
+    bots['runCron'](later);
+    await vi.waitFor(() => expect(runs().map(r => r.chatId)).toEqual([c]));
+    bots.stop();
+    bots = new HostBots(config, join(config.workspacesDir, 'config.json'), sessions);
+    sessions.useBots(bots);
+    bots['runCron'](new Date(2026, 8, 9, 9));
+    await vi.waitFor(() => expect(runs()[1]?.name).toBe('Scout #4'));
+  });
+
+  it.each([true, false])('routes Slack mentions and queued replies with loop=%s', async loop => {
+    const { runs } = host();
+    const bot = bots.save(null, { name: 'Scout', loop, triggers: [slack] });
+    incoming('WORK', { ...mention, user: 'other' });
+    incoming('WORK', { ...mention, bot_id: 'bot' });
+    incoming('WORK', { ...mention, channel: 'elsewhere' });
+    incoming('WORK', { ...mention, type: 'message', thread_ts: 'unknown' });
+    incoming('WORK', mention);
+    incoming('WORK', mention);
+    await vi.waitFor(() => expect(prompts.size).toBe(1));
+    const id = loop ? runs()[0].chatId : botChatId(bot.id);
+    expect(prompts.get(id)).toHaveLength(1);
+    incoming('WORK', { ...mention, type: 'message', thread_ts: '1', ts: '2', text: 'Follow up' });
+    await bots['runtime'](bot.id).chain;
+    end(id, 'What do you need?');
+    await vi.waitFor(() => expect(prompts.get(id)).toHaveLength(2));
+    expect(prompts.get(id)?.[1]).toContain('Follow up');
+    end(id, 'Finished\n*****TASK COMPLETE*****');
+    await vi.waitFor(() => expect(replyInThread).toHaveBeenLastCalledWith('WORK', 'C', '1', 'Finished'));
+    expect(runs()).toHaveLength(0);
+    bots.setEnabled(bot.id, false);
+    incoming('WORK', { ...mention, ts: '3' });
+    await bots['runtime'](bot.id).chain;
+    expect(prompts.size).toBe(1);
+  });
+
+  it('deduplicates Linear tickets and comments once on completion', async () => {
+    const { runs } = host();
+    vi.mocked(tickets).mockResolvedValue([{ id: 'issue', identifier: 'ENG-2', url: 'url', title: 'Bug', description: null, state: { name: 'Todo' } }]);
+    const bot = bots.save(null, { name: 'Scout', loop: true, triggers: [
+      { id: 'a', kind: 'linear', profile: 'WORK', team: 'ENG', label: 'bot', pollSeconds: 60, reply: true, prompt: 'Triage' },
+    ] });
+    await vi.waitFor(() => expect(runs()).toHaveLength(1));
+    bots.wake(bot.id);
+    await vi.waitFor(() => expect(tickets).toHaveBeenCalledTimes(2));
+    expect(runs()).toHaveLength(1);
+    const id = runs()[0].chatId;
+    expect(agents.get(id)?.appendSystemPrompt).toContain('Triage');
+    end(id, 'Fixed\n*****TASK COMPLETE*****');
+    await vi.waitFor(() => expect(comment).toHaveBeenCalledWith('WORK', 'issue', 'Fixed'));
+  });
+
+  it('ignores quoted and nonterminal completion markers', () => {
+    expect(finalAnswer('Example: *****TASK COMPLETE*****').complete).toBe(false);
+    expect(finalAnswer('*****TASK COMPLETE*****\nstill working').complete).toBe(false);
+  });
+
+  it('removes machine-specific secrets from inherited environment variables', () => {
+    const env = { POPBOT_CLAUDE_ACCOUNT_WORK: 'test', POPBOT_CODEX_ACCOUNT_WORK: '{"accessToken":"test","chatgptAccountId":"w"}' };
+    expect(takeHostAccounts(env).codex[0].id).toBe('host:WORK');
+    expect(env).toEqual({});
+  });
+});

@@ -119,9 +119,20 @@ export function claudeAccountSecrets(): { activeId: string | null; accounts: Cla
  * no account active in memory (its token can't be read) leaves the
  * stored choice alone.
  */
+export function setLocalClaudePool(ids: string[], id: string | null): void {
+  setSetting(KEY + '.localPool', ids);
+  save({ ...stored(), activeId: id });
+}
+
+function localPool(): string[] | null {
+  return getSetting<string[]>(KEY + '.localPool');
+}
+
 function intoMemory(s: Stored): void {
   const secrets = claudeAccountSecrets();
-  setClaudeAccounts(secrets.accounts, secrets.activeId);
+  const pool = localPool();
+  const allowed = pool ? secrets.accounts.filter(a => pool.includes(a.id)) : secrets.accounts;
+  setClaudeAccounts(allowed, pool && secrets.activeId && !pool.includes(secrets.activeId) ? allowed[0]?.id ?? null : secrets.activeId);
   const activeId = activeClaudeAccountId();
   if (activeId && activeId !== s.activeId) setSetting(KEY, { ...s, activeId });
 }
@@ -152,7 +163,9 @@ export function listClaudeAccounts(): ClaudeAccountInfo[] {
   const out = exhaustedAccounts();
   const activeId = activeClaudeAccountId();
   const refused = new Set(refusedClaudeAccounts());
+  const pool = localPool();
   return s.accounts.map((a) => ({
+    ...(pool && !pool.includes(a.id) ? { localExcluded: true } : {}),
     id: a.id,
     label: a.label,
     addedAt: a.addedAt,
@@ -197,6 +210,8 @@ export function removeClaudeAccount(id: string): void {
 
 /** Make an account the one every chat runs on (null: the CLI's own login). */
 export function setActiveClaudeAccount(id: string | null): void {
+  const pool = localPool();
+  if (id && pool && !pool.includes(id)) throw new Error('Assign this account to this computer first');
   const s = stored();
   if (id !== null && !s.accounts.some((a) => a.id === id)) throw new Error(`no account ${id}`);
   // Chosen by hand: try it, whatever was marked. If it really is out, the

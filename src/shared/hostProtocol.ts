@@ -105,7 +105,15 @@ export interface HostSlotsInfo {
   slots: Array<{ slotId: number; path: string; chatId: string | null; branch: string | null }>;
 }
 
+export type HostAccounts = Record<'claude' | 'codex', {
+  allowed: string[];
+  selected: string;
+  active: string | null;
+  choices: { id: string; label: string }[];
+}>;
+
 export interface HostInfo {
+  accounts?: HostAccounts;
   protocol: number;
   name: string;
   version: string;
@@ -131,6 +139,10 @@ export interface HostInfo {
  * other host chat. What it does is its prompt. See src/host/bots.ts.
  */
 export interface HostBot {
+  /** Each trigger activation owns a separate numbered chat. */
+  loop?: boolean;
+  idleMinutes?: number;
+  loopAgent?: 'claude' | 'codex';
   /** Short name without spaces, e.g. `webreviewer`; made from the name. */
   id: string;
   /** Shown as the chat's name. */
@@ -177,9 +189,43 @@ export interface HostBot {
  *  - `cron`: a five-field cron schedule (minute hour day month weekday,
  *    the host's local time) and the message the bot gets.
  */
-export type BotTrigger = GithubTrigger | CronTrigger;
+export type BotTrigger = GithubTrigger | CronTrigger | LinearTrigger | SlackTrigger;
+
+export interface LinearTrigger {
+  id: string;
+  kind: 'linear';
+  profile: string;
+  team: string;
+  label: string;
+  pollSeconds: number;
+  prompt: string;
+  reply: boolean;
+}
+
+export interface SlackTrigger {
+  id: string;
+  kind: 'slack';
+  profile: string;
+  enabled: boolean;
+  botName: string;
+  channels: string[];
+  users: string[];
+  prompt: string;
+  reply: boolean;
+}
+
+export interface BotRunInfo {
+  agent: 'claude' | 'codex';
+  error?: string;
+  chatId: string;
+  name: string;
+  source: string;
+  startedAt: number;
+  busy: boolean;
+}
 
 export interface GithubTrigger {
+  prompt?: string;
   id: string;
   kind: 'github';
   /** `owner/name`; empty: the bot repo's GitHub origin. */
@@ -206,6 +252,8 @@ export const MIN_GITHUB_POLL_SECONDS = 15;
  *  and what it is doing. */
 export interface HostBotInfo extends Omit<HostBot, 'githubToken' | 'githubTokenEnv'> {
   chatId: string;
+  runs?: BotRunInfo[];
+  slackConnected?: string[];
   /** It has a token to act as its account. */
   hasToken: boolean;
   state: 'idle' | 'working' | 'error' | 'paused';

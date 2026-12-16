@@ -1,3 +1,4 @@
+import { HostAccountPicker } from './HostAccountPicker';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   CLAUDE_MODELS,
@@ -1129,6 +1130,8 @@ export function ChatColumn({
                 <i className="fa-solid fa-server" aria-hidden /> <span>{chat.host.hostName}</span>
               </button>
             )}
+            {!chat.cloud && (chat.agent === 'claude' || chat.agent === 'codex') &&
+              <HostAccountPicker hostId={chat.host?.hostId} name={chat.host?.hostName ?? 'This computer'} agent={chat.agent} />}
             {/* Auto-continue is on: an icon says which (the name is in the
                 tooltip — a labelled chip was too wide); a click turns it off. */}
             {autoContinue && onSetAutoContinue && (() => {

@@ -15,7 +15,7 @@ import type { HostBotInfo, HostBotInput } from '@shared/hostProtocol';
 import { RAW_CHAT_REPO_ID, type ChatRecord, type HostRecord } from '@shared/persistence';
 import { AgentHost } from '../agents/AgentHost';
 import { hostBotAction, killHostBot, probeHost, saveHostBot } from '../agents/hostClient';
-import { closeChat, createChat, deleteChat, getChat, listClosedChats, listOpenChats, renameChat, setChatHost } from '../persistence/chats';
+import { closeChat, createChat, deleteChat, getChat, listClosedChats, listOpenChats, renameChat, setChatHost, updateChatAgentConfig } from '../persistence/chats';
 import { getHost, listHosts } from '../persistence/hosts';
 import { isDbOpen } from '../persistence/db';
 import { syncHostChats, takeHostMail } from './hostChatSync';
@@ -59,12 +59,27 @@ async function refreshNow(): Promise<void> {
         hostId: host.id,
         hostName: host.name,
         reachable: true,
+        accounts: info.accounts,
         bots,
         repos: info.repos.map((r) => ({ id: r.id, defaultBase: r.defaultBase })),
       });
+      const active = new Set<string>();
       for (const bot of bots) {
-        const chat = ensureBotChat(host, bot);
-        if (chat) void follow(chat.id);
+        if (!bot.loop) {
+          const chat = ensureBotChat(host, bot);
+          if (chat) void follow(chat.id);
+        }
+        for (const run of bot.runs ?? []) {
+          active.add(run.chatId);
+          const chat = ensureBotChat(host, { ...bot, chatId: run.chatId, name: run.name, loopAgent: run.agent });
+          if (chat && info.chats?.some(c => c.chatId === chat.id && c.alive)) void follow(chat.id);
+        }
+      }
+      for (const chat of listOpenChats()) {
+        if (chat.host?.hostId !== host.id || !chat.host.botId || !chat.id.startsWith('chat_run_') || active.has(chat.id)) continue;
+        await AgentHost.dispose(chat.id);
+        closeChat(chat.id);
+        AgentHost.emit({ type: 'chats-changed', chatId: chat.id, reason: 'closed', ts: Date.now() });
       }
       // Closed chats whose session is still up there, for the chat list.
       noteHostChats(host.id, info.chats ?? []);
@@ -120,6 +135,7 @@ function ensureBotChat(host: HostRecord, bot: HostBotInfo): ChatRecord | null {
       dlog('bots.chat-id-taken', { chatId: bot.chatId, host: host.name, holder: existing.host?.hostName ?? 'local' });
       return null;
     }
+    if (existing.agent !== (bot.loopAgent ?? 'claude')) updateChatAgentConfig(existing.id, { agent: bot.loopAgent ?? 'claude' });
     if (existing.name !== bot.name) renameChat(existing.id, bot.name);
     // Its picture rides on the chat, for the column and thumbnail.
     if (existing.host && (existing.host.botAvatar ?? null) !== (bot.avatar ?? null)) {
@@ -134,7 +150,7 @@ function ensureBotChat(host: HostRecord, bot: HostBotInfo): ChatRecord | null {
     id: bot.chatId,
     name: bot.name,
     repoId: RAW_CHAT_REPO_ID,
-    agent: 'claude',
+    agent: bot.loopAgent ?? 'claude',
     host: {
       hostId: host.id,
       hostName: host.name,
@@ -158,7 +174,7 @@ function ensureBotChat(host: HostRecord, bot: HostBotInfo): ChatRecord | null {
 /** A host that is off still shows its bots, from their chats here. */
 function botsFromChats(hostId: string): HostBotInfo[] {
   return [...listOpenChats(), ...listClosedChats(1000)]
-    .filter((c) => c.host?.hostId === hostId && c.host.botId)
+    .filter((c) => c.host?.hostId === hostId && c.host.botId && !c.id.startsWith('chat_run_'))
     .map((c) => ({
       id: c.host!.botId!,
       name: c.name,
@@ -253,7 +269,7 @@ export function registerBotsHandlers(): void {
       return {};
     }));
 
-  ipcMain.handle(IpcChannel.BotsOpen, (_e, hostId: string, botId: string) =>
+  ipcMain.handle(IpcChannel.BotsOpen, (_e, hostId: string, botId: string, runId?: string) =>
     guarded(async () => {
       const host = hostOr(hostId);
       let bot = listings.get(hostId)?.bots.find((b) => b.id === botId);
@@ -262,7 +278,9 @@ export function registerBotsHandlers(): void {
         bot = listings.get(hostId)?.bots.find((b) => b.id === botId);
       }
       if (!bot) throw new Error(`no bot "${botId}" on ${host.name}`);
-      const chat = ensureBotChat(host, bot);
+      const run = bot.runs?.find(r => r.chatId === runId);
+      if (runId && !run) throw new Error('This loop chat has closed');
+      const chat = ensureBotChat(host, run ? { ...bot, chatId: run.chatId, name: run.name, loopAgent: run.agent } : bot);
       if (!chat) throw new Error(`another host already has a bot with the id "${botId}"`);
       void follow(chat.id);
       // The renderer reopens it the way it reopens any chat.
