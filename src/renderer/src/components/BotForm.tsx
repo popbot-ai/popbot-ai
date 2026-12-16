@@ -135,6 +135,8 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   const [verdict, setVerdict] = useState<Verdict>(null);
   const [creating, setCreating] = useState(false);
   const [replacing, setReplacing] = useState<string | null>(null);
+  const firstSlack = triggers.find(t => t.kind === 'slack');
+  const slackCard = useRef<HTMLDivElement | null>(null);
   const listEnd = useRef<HTMLDivElement | null>(null);
 
   const host = hosts.find((h) => h.hostId === hostId) ?? null;
@@ -412,7 +414,11 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
           {credential('slackAppToken', 'App token', 'xapp-… · connections:write', stored?.hasSlackAppToken)}
           {credential('slackBotToken', 'Bot token', 'xoxb-… · OAuth & Permissions', stored?.hasSlackBotToken)}
           <div className="bot-integration-actions">
-            <button className="btn sm" onClick={() => addTrigger('slack')}>+ Slack mentions &amp; replies</button>
+            <button className="btn sm" onClick={() => firstSlack
+              ? slackCard.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              : addTrigger('slack')}>
+              {firstSlack ? 'View Slack trigger' : '+ Slack mentions & replies'}
+            </button>
             <button className="btn ghost sm" onClick={() => void navigator.clipboard.writeText(slackManifest(name))
               .then(() => setCopied('setup')).catch(() => setVerdict({ kind: 'error', text: 'Could not copy the Slack manifest.' }))}>
               {copied === 'setup' ? 'Manifest copied' : 'Copy Slack manifest'}
@@ -467,7 +473,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
           <div className="bot-form-triggers-head">{t('bots.form.triggers')}</div>
           {triggers.length === 0 && <div className="bot-form-hint">{t('bots.form.noTriggers')}</div>}
           {triggers.map((trigger) => (
-            <div className="bot-trigger" key={trigger.id}>
+            <div className="bot-trigger" key={trigger.id} ref={trigger === firstSlack ? slackCard : undefined}>
               <div className="bot-trigger-head">
                 <i className={trigger.kind === 'github' ? 'fa-brands fa-github' : trigger.kind === 'slack' ? 'fa-brands fa-slack' : trigger.kind === 'linear' ? 'fa-solid fa-ticket' : 'fa-regular fa-clock'} />
                 <span>{trigger.kind === 'linear' ? 'Linear tickets' : trigger.kind === 'slack' ? 'Slack mentions & replies' : trigger.kind === 'github' ? t('bots.trigger.github') : t('bots.trigger.cron')}</span>
@@ -602,7 +608,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                   <i className="fa-brands fa-github" /> {t('bots.trigger.github')}
                 </button>
                 <button className="git-menu-item" onClick={() => addTrigger('linear')}><i className="fa-solid fa-ticket" /> Linear tickets</button>
-                <button className="git-menu-item" onClick={() => addTrigger('slack')}><i className="fa-brands fa-slack" /> Slack mentions</button>
+                <button className="git-menu-item" onClick={() => addTrigger('slack')}><i className="fa-brands fa-slack" /> {firstSlack ? 'Add another Slack trigger' : 'Slack mentions'}</button>
                 <button className="git-menu-item" onClick={() => addTrigger('cron')}>
                   <i className="fa-regular fa-clock" /> {t('bots.trigger.cron')}
                 </button>
