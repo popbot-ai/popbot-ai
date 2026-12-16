@@ -2,7 +2,7 @@
  *  legacy bots keep their single conversation and direct inbox. */
 import type { AgentEvent } from '@shared/agent';
 import type { LinearTrigger, SlackTrigger } from '@shared/hostProtocol';
-import { accepts, integrationProfile, syncIntegrationSecrets, SlackSockets, tickets, comment, replyInThread, type SlackMessage } from './loopIntegrations';
+import { accepts, allowsSlackChannel, integrationProfile, syncIntegrationSecrets, SlackSockets, tickets, comment, replyInThread, type SlackMessage } from './loopIntegrations';
 import { finalAnswer, newRun, type LoopRun, type LoopState, type Destination } from './loopRuns';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -298,7 +298,7 @@ export class HostBots implements BotHooks {
       const dest = run.destination;
       if (externalTurn && answer.body && bot.enabled && trigger && 'reply' in trigger && trigger.reply && trigger.profile === run.profile) {
         try {
-          if (trigger.kind === 'slack' && trigger.enabled && dest?.kind === 'slack' && trigger.channels.includes(dest.channel)) {
+          if (trigger.kind === 'slack' && trigger.enabled && dest?.kind === 'slack' && allowsSlackChannel(trigger, dest.channel)) {
             await replyInThread(integrationProfile(bot, trigger), dest.channel, dest.thread, answer.body);
           } else if (trigger.kind === 'linear' && dest?.kind === 'linear' && answer.complete) {
             await comment(integrationProfile(bot, trigger), dest.issueId, answer.body);

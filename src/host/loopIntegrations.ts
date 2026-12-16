@@ -110,10 +110,14 @@ export interface SlackMessage {
   bot_id?: string;
 }
 
+export function allowsSlackChannel(t: SlackTrigger, channel: string): boolean {
+  return !!channel && (!t.channels.length || t.channels.includes(channel));
+}
+
 export function accepts(t: SlackTrigger, e: SlackMessage): boolean {
   return t.enabled && !e.bot_id && !e.subtype && !!e.text && !!e.ts &&
     (e.type === 'app_mention' || (e.type === 'message' && !!e.thread_ts)) &&
-    t.channels.includes(e.channel) && t.users.includes(e.user);
+    allowsSlackChannel(t, e.channel) && !!e.user && (!t.users.length || t.users.includes(e.user));
 }
 
 // Socket Mode load-balances envelopes between connections. Fan out locally

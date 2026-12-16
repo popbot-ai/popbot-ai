@@ -9,7 +9,7 @@ import { defaultConfig } from './config';
 import { HostSessions } from './sessions';
 import type { HostWorkspaces } from './workspaces';
 import { finalAnswer } from './loopRuns';
-import { type SlackMessage, tickets, comment, replyInThread } from './loopIntegrations';
+import { accepts, type SlackMessage, tickets, comment, replyInThread } from './loopIntegrations';
 import { takeHostAccounts } from './hostAccounts';
 
 const agents = new Map<string, SpawnOpts>();
@@ -82,6 +82,34 @@ describe('trigger chats', () => {
     sessions.useBots(bots);
     bots['runCron'](new Date(2026, 8, 9, 9));
     await vi.waitFor(() => expect(runs()[1]?.name).toBe('Scout #4'));
+  });
+
+  it('allows all channels and users independently and posts back to the originating thread', async () => {
+    const { runs } = host();
+    const bot = bots.save(null, { name: 'Scout', loop: true, triggers: [slack] });
+    const saved = bots.save(bot.id, { name: 'Renamed', triggers: [{ ...slack, botName: '', channels: [' ', ''], users: [] }] });
+    const open = saved.triggers[0];
+    if (open.kind !== 'slack') throw new Error('Expected Slack trigger');
+    expect(open.channels).toEqual([]);
+    expect(open.users).toEqual([]);
+    expect(open.enabled).toBe(true);
+    expect(open.botName).toBe('Renamed');
+    expect(bots.save(bot.id, { name: 'Scout' }).triggers[0]).toMatchObject({ botName: 'Scout' });
+    const event = { ...mention, channel: 'C2', user: 'U2' };
+    expect(accepts({ ...slack, channels: [] }, event)).toBe(false);
+    expect(accepts({ ...slack, users: [] }, event)).toBe(false);
+    expect(accepts({ ...slack, channels: [] }, { ...event, user: 'U' })).toBe(true);
+    expect(accepts({ ...slack, users: [] }, { ...event, channel: 'C' })).toBe(true);
+    expect(accepts(open, { ...event, bot_id: 'B' })).toBe(false);
+    expect(accepts(open, { ...event, user: '' })).toBe(false);
+    incoming('WORK', event);
+    await vi.waitFor(() => expect(prompts.size).toBe(1));
+    const id = runs()[0].chatId;
+    incoming('WORK', { ...event, type: 'message', thread_ts: '1', ts: '2', user: 'U3' });
+    await bots['runtime'](bot.id).chain;
+    end(id, 'Reply');
+    await vi.waitFor(() => expect(prompts.get(id)).toHaveLength(2));
+    expect(replyInThread).toHaveBeenCalledWith('WORK', 'C2', '1', 'Reply');
   });
 
   it.each([true, false])('routes Slack mentions and queued replies with loop=%s', async loop => {

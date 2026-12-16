@@ -29,13 +29,13 @@ Agents can run tools without a person approving each action. Use a dedicated low
 
 ## Activate Slackbot
 
-1. Add **Slack mentions** and enter the bot name. Choose **Copy Slack manifest** and **Open Slack apps**. In [Slack app settings](https://api.slack.com/apps), create an app from a manifest, choose the workspace and paste the JSON. Install the app and obtain any required workspace approval. The name in Slack comes from the installed app.
+1. Add **Slack mentions**. The trigger uses the PopBot name automatically. Choose **Copy Slack manifest** and **Open Slack apps**. In [Slack app settings](https://api.slack.com/apps), create an app from a manifest, choose the workspace and paste the JSON. Install the app and obtain any required workspace approval. The name in Slack comes from the installed app.
 2. Under Basic Information, generate an app-level token with `connections:write`. Enter this token in **Slack → App token** and the installed bot token from OAuth & Permissions in **Bot token**. The DEFAULT profile uses these fields. Like the GitHub token, they are stored in the host config file. Keep the host and connection private. The desktop shows only whether a value is saved.
 
    Alternatively, leave both fields empty and set the following service environment variables on the host, then restart the service.
    - `POPBOT_LOOP_DEFAULT_SLACK_APP_TOKEN` holds the app-level token beginning with `xapp-`.
    - `POPBOT_LOOP_DEFAULT_SLACK_BOT_TOKEN` holds the installed bot token beginning with `xoxb-` from OAuth & Permissions.
-3. Enter the allowed channel IDs and trusted Slack member IDs, separated by commas. Set the activation prompt and choose whether answers are posted. Click **Activate Slackbot** and check for **Connected** in Bots.
+3. New Slack triggers let anyone in channels the bot joins start agent tasks by mentioning it and participate in active threads. Under **Restrict access (optional)**, enter comma-separated channel IDs or user IDs to limit access. Clear either field to remove that restriction. Set the activation prompt and choose whether answers are posted. Click **Activate Slackbot** and check for **Connected** in Bots.
 4. Invite the app to the channel. Mention it in a message or in a thread. Follow-up replies from trusted users in that active thread go to the same task. Once the task closes, mention it again to start another. The bot receives new events and does not backfill earlier thread history.
 
 The manifest uses [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) with an outbound connection. No public webhook is required. It subscribes to mentions and public/private channel messages to receive thread replies. PopBot discards unrelated messages and ignores bots. For public channels only, remove `groups:history` and `message.groups` before installing. See [Slack app manifests](https://docs.slack.dev/app-manifests/configuring-apps-with-app-manifests/) and [thread replies](https://docs.slack.dev/reference/methods/chat.postMessage/).

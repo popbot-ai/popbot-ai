@@ -247,7 +247,17 @@ export function registerBotsHandlers(): void {
         if (secrets && !info.botFeatures?.integrationTokens) throw new Error(`Update popbot-host on ${host.name} before saving Slack or Linear credentials.`);
         if (!(info.botFeatures?.loops ?? !!info.accounts)) throw new Error(`Update popbot-host on ${host.name} to save loops, Slack or Linear triggers.`);
       }
-      const bot = await saveHostBot(host, typeof botId === 'string' ? botId : null, input);
+      // Keep older hosts in sync when the bot is renamed or activated from the list.
+      if (input.triggers?.some(t => t.kind === 'slack')) {
+        input = { ...input, triggers: input.triggers.map(t =>
+          t.kind === 'slack' ? { ...t, botName: input.name.trim().replace(/^@/, '') } : t) };
+      }
+      const bot = await saveHostBot(host, typeof botId === 'string' ? botId : null, input).catch(err => {
+        if (/Enter the Slack bot name, channel IDs and trusted user IDs before enabling Slack/i.test(message(err))) {
+          throw new Error(`Update popbot-host on ${host.name} to enable Slack without channel or user restrictions.`);
+        }
+        throw err;
+      });
       dlog('bots.saved', { host: host.name, bot: bot.id, created: !botId });
       await refresh();
       return { bot };

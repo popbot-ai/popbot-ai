@@ -413,7 +413,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
           {credential('slackBotToken', 'Bot token', 'xoxb-… · OAuth & Permissions', stored?.hasSlackBotToken)}
           <div className="bot-integration-actions">
             <button className="btn sm" onClick={() => addTrigger('slack')}>+ Slack mentions &amp; replies</button>
-            <button className="btn ghost sm" onClick={() => void navigator.clipboard.writeText(slackManifest(triggers.find(t => t.kind === 'slack')?.botName || name))
+            <button className="btn ghost sm" onClick={() => void navigator.clipboard.writeText(slackManifest(name))
               .then(() => setCopied('setup')).catch(() => setVerdict({ kind: 'error', text: 'Could not copy the Slack manifest.' }))}>
               {copied === 'setup' ? 'Manifest copied' : 'Copy Slack manifest'}
             </button>
@@ -554,14 +554,19 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                       onChange={e => setTrigger(trigger.id, { ...trigger, pollSeconds: Number(e.target.value) })} onBlur={() => void apply()} /></div>
                     <div className="bot-form-hint indented">The first check starts a chat for every matching open ticket.</div>
                   </> : <>
-                    <div className="field"><label>Slack bot name</label><input className="input" value={trigger.botName}
-                      onChange={e => setTrigger(trigger.id, { ...trigger, botName: e.target.value })} onBlur={() => void apply()} /></div>
-                    <div className="field"><label>Channel IDs</label><ListField value={trigger.channels} placeholder="C0123456789, C9876543210"
-                      onChange={channels => setTrigger(trigger.id, { ...trigger, channels })} onCommit={() => void apply()} /></div>
-                    <div className="field"><label>Trusted user IDs</label><ListField value={trigger.users} placeholder="U0123456789"
-                      onChange={users => setTrigger(trigger.id, { ...trigger, users })} onCommit={() => void apply()} /></div>
-                    <div className="bot-form-hint">Create an app from the manifest, install it and generate an app token with connections:write. Invite the bot to a listed channel and @mention it in a thread.</div>
-                    <button type="button" className="btn sm" disabled={!trigger.enabled && (!trigger.channels.length || !trigger.users.length || !trigger.botName.trim())}
+                    <div className="bot-form-hint">
+                      {trigger.users.length ? 'Only listed users' : 'Anyone'} can start agent tasks with an @mention and reply in active threads
+                      {trigger.channels.length ? ' in listed channels only.' : ' in any channel the bot joins.'}
+                    </div>
+                    <details>
+                      <summary className="bot-form-hint" style={{ cursor: 'pointer' }}>Restrict access (optional)</summary>
+                      <div className="bot-form-hint">Enter comma-separated IDs. Leave either field blank to allow all.</div>
+                      <div className="field"><label>Channel IDs</label><ListField value={trigger.channels} placeholder="All channels the bot joins"
+                        onChange={channels => setTrigger(trigger.id, { ...trigger, channels })} onCommit={() => void apply()} /></div>
+                      <div className="field"><label>Trusted user IDs</label><ListField value={trigger.users} placeholder="All users"
+                        onChange={users => setTrigger(trigger.id, { ...trigger, users })} onCommit={() => void apply()} /></div>
+                    </details>
+                    <button type="button" className="btn sm"
                       onClick={() => setTrigger(trigger.id, { ...trigger, enabled: !trigger.enabled }, true)}>
                       <i className="fa-brands fa-slack" /> {trigger.enabled ? 'Deactivate Slackbot' : editing ? 'Activate Slackbot' : 'Activate when created'}
                     </button>

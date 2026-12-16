@@ -86,16 +86,17 @@ const BOT_FIELDS = [
 
 export function normalizeBot(b: Partial<HostBot> & { id: string }): HostBot {
   const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const name = str(b.name) ?? b.id;
   return {
     ...unknownFields(b as Record<string, unknown>, BOT_FIELDS),
     id: b.id,
     loop: b.loop === true,
     idleMinutes: Math.max(1, Math.floor(Number(b.idleMinutes)) || 30),
     loopAgent: b.loopAgent === 'codex' ? 'codex' : 'claude',
-    name: str(b.name) ?? b.id,
+    name,
     prompt: typeof b.prompt === 'string' ? b.prompt : '',
     repoId: str(b.repoId),
-    triggers: Array.isArray(b.triggers) ? b.triggers.map(normalizeTrigger).filter((t): t is BotTrigger => !!t) : [],
+    triggers: Array.isArray(b.triggers) ? b.triggers.map((t, i) => normalizeTrigger(t, i, name)).filter((t): t is BotTrigger => !!t) : [],
     peers: Array.isArray(b.peers)
       ? [...new Set(b.peers.filter((p): p is string => typeof p === 'string').map((p) => p.trim()).filter((p) => p && p !== b.id))]
       : [],
@@ -125,7 +126,7 @@ function unknownFields(raw: Record<string, unknown>, known: readonly string[]): 
 const GITHUB_TRIGGER_FIELDS = ['id', 'kind', 'repo', 'labels', 'pollSeconds'] as const;
 const CRON_TRIGGER_FIELDS = ['id', 'kind', 'schedule', 'message'] as const;
 
-function normalizeTrigger(t: unknown, i: number): BotTrigger | null {
+function normalizeTrigger(t: unknown, i: number, botName: string): BotTrigger | null {
   if (!t || typeof t !== 'object') return null;
   const raw = t as Record<string, unknown>;
   const id = typeof raw.id === 'string' && raw.id ? raw.id : `t${i + 1}`;
@@ -138,7 +139,7 @@ function normalizeTrigger(t: unknown, i: number): BotTrigger | null {
   }
   if (raw.kind === 'slack') {
     const ids = (v: unknown): string[] => Array.isArray(v) ? v.map(field).filter(Boolean) : [];
-    return { id, kind: 'slack', profile, prompt, enabled: raw.enabled === true, botName: field(raw.botName).replace(/^@/, ''),
+    return { id, kind: 'slack', profile, prompt, enabled: raw.enabled === true, botName: botName.replace(/^@/, ''),
       channels: ids(raw.channels), users: ids(raw.users), reply: raw.reply === true };
   }
   if (raw.kind === 'github') {
@@ -212,9 +213,6 @@ export function upsertBot(config: HostConfig, configPath: string, id: string | n
     ids.add(t.id);
     if ((t.kind === 'linear' || t.kind === 'slack') && !/^[A-Z0-9_]+$/.test(t.profile)) throw new Error('Use letters, numbers or underscores for the host profile');
     if (t.kind === 'linear' && (!t.team || !t.label)) throw new Error('Enter a Linear team key and label');
-    if (t.kind === 'slack' && t.enabled && (!t.botName || !t.channels.length || !t.users.length)) {
-      throw new Error('Enter the Slack bot name, channel IDs and trusted user IDs before enabling Slack');
-    }
     if (t.kind === 'github' && t.labels.length === 0) throw new Error('a GitHub trigger needs at least one label');
     if (t.kind === 'github' && !t.repo && !next.repoId) throw new Error('a GitHub trigger needs a repository (owner/name), or give the bot a repo');
     if (t.kind === 'cron') {
