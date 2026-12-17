@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+  DEFAULT_BOT_IDLE_MINUTES,
   DEFAULT_GITHUB_POLL_SECONDS,
   MIN_GITHUB_POLL_SECONDS,
   type BotTrigger,
@@ -15,6 +16,7 @@ import {
   type HostRepo,
 } from '@shared/hostProtocol';
 import { CLAUDE_MODELS, CLAUDE_REASONING_EFFORTS } from '@shared/persistence';
+import { mergeBotSecrets } from '@shared/botSecrets';
 import { cronProblem } from './cron';
 
 export interface HostConfig {
@@ -80,7 +82,7 @@ const AVATAR_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_AVATAR_CHARS = 256 * 1024;
 
 const BOT_FIELDS = [
-  'slackAppToken', 'slackBotToken', 'linearKey', 'notionToken', 'discordBotToken', 'discordAccessToken',
+  'slackAppToken', 'slackBotToken', 'linearKey', 'notionToken', 'discordBotToken', 'discordAccessToken', 'otherSecrets',
   'loop', 'idleMinutes', 'loopAgent', 'id', 'name', 'prompt', 'repoId', 'triggers', 'peers', 'githubLogin', 'githubToken', 'githubTokenEnv',
   'gitName', 'email', 'avatar', 'claudeModel', 'claudeReasoningEffort', 'enabled',
 ] as const;
@@ -92,7 +94,7 @@ export function normalizeBot(b: Partial<HostBot> & { id: string }): HostBot {
     ...unknownFields(b as Record<string, unknown>, BOT_FIELDS),
     id: b.id,
     loop: b.loop === true,
-    idleMinutes: Math.max(1, Math.floor(Number(b.idleMinutes)) || 30),
+    idleMinutes: Math.max(1, Math.floor(Number(b.idleMinutes)) || DEFAULT_BOT_IDLE_MINUTES),
     loopAgent: b.loopAgent === 'codex' ? 'codex' : 'claude',
     name,
     prompt: typeof b.prompt === 'string' ? b.prompt : '',
@@ -109,6 +111,7 @@ export function normalizeBot(b: Partial<HostBot> & { id: string }): HostBot {
     notionToken: str(b.notionToken),
     discordBotToken: str(b.discordBotToken),
     discordAccessToken: str(b.discordAccessToken),
+    otherSecrets: mergeBotSecrets({}, b.otherSecrets),
     githubTokenEnv: str(b.githubTokenEnv),
     gitName: str(b.gitName),
     email: str(b.email),
@@ -199,6 +202,7 @@ export function upsertBot(config: HostConfig, configPath: string, id: string | n
   const next = normalizeBot({
     ...existing,
     ...input,
+    otherSecrets: mergeBotSecrets(existing?.otherSecrets, input.otherSecrets),
     ...(triggers ? { triggers } : {}),
     githubToken: input.githubToken === undefined ? existing?.githubToken ?? null : input.githubToken,
     name,

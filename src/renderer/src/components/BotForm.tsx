@@ -9,8 +9,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BotHostListing } from '@shared/ipc';
 import type { BotTrigger, HostBotInfo, HostBotInput } from '@shared/hostProtocol';
-import { DEFAULT_GITHUB_POLL_SECONDS } from '@shared/hostProtocol';
+import { DEFAULT_BOT_IDLE_MINUTES, DEFAULT_GITHUB_POLL_SECONDS } from '@shared/hostProtocol';
 import { BOT_TEMPLATES } from '@shared/botTemplates';
+import { parseBotSecrets } from '@shared/botSecrets';
 import { slackManifest } from '@shared/slackManifest';
 import { exampleWakeText } from '@shared/botTriggers';
 import { useTranslation } from '../lib/i18n';
@@ -103,7 +104,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   const [hostId, setHostId] = useState(editing?.hostId ?? reachable[0]?.hostId ?? '');
   const [name, setName] = useState(editing?.bot.name ?? '');
   const [loop, setLoop] = useState(editing ? !!editing.bot.loop : !!reachable[0]?.botFeatures?.loops);
-  const [idleMinutes, setIdleMinutes] = useState(editing?.bot.idleMinutes ?? 30);
+  const [idleMinutes, setIdleMinutes] = useState(editing?.bot.idleMinutes ?? DEFAULT_BOT_IDLE_MINUTES);
   const [loopAgent, setLoopAgent] = useState(editing?.bot.loopAgent ?? 'claude');
   const [copied, setCopied] = useState('');
   const [prompt, setPrompt] = useState(editing?.bot.prompt ?? '');
@@ -115,6 +116,12 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   const [githubToken, setGithubToken] = useState('');
   const saves = useRef(Promise.resolve());
   const [tokens, setTokens] = useState<Partial<Record<'slackAppToken' | 'slackBotToken' | 'linearKey' | 'notionToken' | 'discordBotToken' | 'discordAccessToken', string>>>({});
+  const [secretDraft, setSecretDraft] = useState('');
+  const [showDraft, setShowDraft] = useState(false);
+  const draft = useMemo(() => {
+    try { return { values: parseBotSecrets(secretDraft), error: '' }; }
+    catch (error) { return { values: undefined, error: (error as Error).message }; }
+  }, [secretDraft]);
   const [stored, setStored] = useState(editing?.bot);
   const credential = (key: keyof typeof tokens, label: string, hint: string, saved?: boolean): JSX.Element => (
     <div className="field bot-credential">
@@ -177,6 +184,10 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
     if (res.ok) {
       setVerdict({ kind: 'saved' });
       setStored(res.bot);
+      if (patch.otherSecrets && patch.otherSecrets === draft.values) {
+        setSecretDraft(current => current === secretDraft ? '' : current);
+        setShowDraft(false);
+      }
       setTokens(current => Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== tokens[key as keyof typeof tokens])));
       if (githubToken) setGithubToken('');
       onSaved();
@@ -186,10 +197,10 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   };
 
   const create = async (): Promise<void> => {
-    if (!hostId || !name.trim()) return;
+    if (!hostId || !name.trim() || draft.error) return;
     setCreating(true);
     setVerdict(null);
-    const res = await window.popbot.bots.save(hostId, null, input());
+    const res = await window.popbot.bots.save(hostId, null, input(secretDraft.trim() ? { otherSecrets: draft.values } : {}));
     setCreating(false);
     if (res.ok) {
       onSaved();
@@ -248,7 +259,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                 block
                 value={hostId}
                 placeholder={t('bots.form.noHosts')}
-                onChange={(id) => { setHostId(id); setRepoId(''); setTokens({}); setGithubToken(''); }}
+                onChange={(id) => { setHostId(id); setRepoId(''); setTokens({}); setGithubToken(''); setSecretDraft(''); setShowDraft(false); }}
                 options={hosts.map((h) => ({
                   id: h.hostId,
                   label: h.hostName,
@@ -282,11 +293,11 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
           {loop && <div className="field"><label>Close after</label><div className="bot-trigger-inline">
             <input className="input" type="number" min={1} value={idleMinutes}
               onChange={e => setIdleMinutes(Number(e.target.value))} onBlur={() => {
-                const minutes = Math.max(1, Math.floor(idleMinutes) || 30);
+                const minutes = Math.max(1, Math.floor(idleMinutes) || DEFAULT_BOT_IDLE_MINUTES);
                 setIdleMinutes(minutes); void apply({ idleMinutes: minutes });
               }} /> minutes idle
           </div></div>}
-          {loop && <div className="bot-form-hint indented">Each activation opens a numbered chat with these instructions and the trigger prompt. A final line of *****TASK COMPLETE***** closes the chat. Only connect trusted sources. These agents can run tools unattended.</div>}
+          {loop && <div className="bot-form-hint indented">Each activation opens a numbered chat with these instructions and the trigger prompt. Slack threads stay open until the idle timeout. For other triggers, a final line of *****TASK COMPLETE***** closes the chat. Only connect trusted sources. These agents can run tools unattended.</div>}
           {!loop && <div className="bot-form-hint indented">All triggers share one persistent chat and its context. Use separate chats for unrelated audiences.</div>}
           {host?.reachable && !(host.botFeatures?.loops ?? !!host.accounts) && <div className="bot-form-hint warn">
             {host.hostName} is running an older daemon. Update popbot-host before saving a loop, Slack or Linear trigger.
@@ -426,7 +437,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
             <button className="btn ghost sm" onClick={() => window.open('https://api.slack.com/apps', '_blank')}>Open Slack apps ↗</button>
           </div>
           <div className="bot-form-triggers-head"><i className="fa-solid fa-ticket" /> Linear</div>
-          {credential('linearKey', 'API key', 'Linear personal API key', stored?.hasLinearKey)}
+          {credential('linearKey', 'API key', 'Available to the bot as LINEAR_API_KEY', stored?.hasLinearKey)}
           <div className="bot-integration-actions">
             <button className="btn sm" onClick={() => addTrigger('linear')}>+ Linear ticket trigger</button>
           </div>
@@ -436,6 +447,26 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
           {credential('discordBotToken', 'Bot token', 'Available to the bot as DISCORD_BOT_TOKEN', stored?.hasDiscordBotToken)}
           {credential('discordAccessToken', 'OAuth2 access token', 'Available to the bot as DISCORD_ACCESS_TOKEN', stored?.hasDiscordAccessToken)}
           <div className="bot-form-hint">Use a Discord bot token or an OAuth2 access token. Never enter a browser session token. Replace expired OAuth2 tokens manually.</div>
+          <div className="bot-form-triggers-head"><label htmlFor="other-secrets"><i className="fa-solid fa-key" /> Other secrets</label></div>
+          {stored?.otherSecretNames?.map(key => (
+            <div className="bot-secret-row" key={key}>
+              <code>{key}</code>
+              <button className="btn ghost sm" aria-label={`Clear ${key}`} disabled={verdict?.kind === 'saving'}
+                onClick={() => void apply({ otherSecrets: { [key]: null } })}>Clear</button>
+            </div>
+          ))}
+          <div className="bot-form-hint">Enter one KEY=value per line. Reuse a saved name to replace its value. New agent processes can read these environment variables.</div>
+          <textarea id="other-secrets" rows={3} className="input bot-form-prompt bot-secrets" wrap="off"
+            data-masked={!showDraft && !!secretDraft} autoComplete="off" spellCheck={false} autoCapitalize="off"
+            placeholder="SECRET_KEY=value" value={secretDraft} onChange={e => setSecretDraft(e.target.value)} />
+          {draft.error && <div role="alert" className="bot-form-hint warn">{draft.error}</div>}
+          <div className="bot-secret-row">
+            <button className="btn ghost sm" aria-pressed={showDraft} onClick={() => setShowDraft(!showDraft)}>
+              {showDraft ? 'Hide entries' : 'Show entries'}
+            </button>
+            {editing && <button className="btn sm" disabled={!secretDraft.trim() || !!draft.error || verdict?.kind === 'saving' || !name.trim()}
+              onClick={() => void apply({ otherSecrets: draft.values })}>Save secrets</button>}
+          </div>
           <div className="bot-form-hint">Credentials are stored in this bot’s host config. Use a trusted host and connection. Slack and Linear can also use host environment profiles.</div>
           <div className="bot-form-triggers-head">Bot messaging</div>
           <div className="field">
@@ -567,10 +598,10 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
                     <div className="bot-form-hint indented">The first check starts a chat for every matching open ticket.</div>
                   </> : <>
                     <div className="bot-form-hint">
-                      {trigger.users.length ? 'Only listed users' : 'Anyone'} can start agent tasks by DM or @mention and reply in active threads
+                      {trigger.users.length ? 'Only listed users' : 'Anyone'} can start agent tasks by DM or @mention and reply without another mention in threads the bot has joined
                       {trigger.channels.length ? ' in listed conversations only.' : ' in any conversation the bot can access.'}
                     </div>
-                    <div className="bot-form-hint">For DMs, subscribe to message.im and add the im:history bot scope in Slack, then reinstall the app.</div>
+                    <div className="bot-form-hint">For DMs, subscribe to message.im and add the im:history bot scope. Add files:read for uploaded images, then reinstall the Slack app.</div>
                     <details>
                       <summary className="bot-form-hint" style={{ cursor: 'pointer' }}>Restrict access (optional)</summary>
                       <div className="bot-form-hint">Enter comma-separated IDs. Leave either field blank to allow all.</div>
@@ -641,7 +672,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
         {!editing && (
           <div className="modal-foot">
             <button className="btn ghost" onClick={onClose}>{t('common.cancel')}</button>
-            <button className="btn primary" disabled={creating || !hostId || !name.trim()} onClick={() => void create()}>
+            <button className="btn primary" disabled={creating || !hostId || !name.trim() || !!draft.error} onClick={() => void create()}>
               {creating ? t('bots.form.creating') : t('bots.form.create')}
             </button>
           </div>

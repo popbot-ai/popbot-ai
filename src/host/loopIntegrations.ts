@@ -1,3 +1,4 @@
+import type { SlackFile } from './slackImages';
 import { createHash } from 'node:crypto';
 import { SocketModeClient } from '@slack/socket-mode';
 import { WebClient } from '@slack/web-api';
@@ -103,9 +104,11 @@ export interface SlackMessage {
   type: string;
   channel: string;
   channel_type?: string;
+  team?: string;
   ts: string;
   thread_ts?: string;
-  text: string;
+  text?: string;
+  files?: SlackFile[];
   user: string;
   subtype?: string;
   bot_id?: string;
@@ -115,12 +118,18 @@ export function allowsSlackChannel(t: SlackTrigger, channel: string): boolean {
   return !!channel && (!t.channels.length || t.channels.includes(channel));
 }
 
+export function isSlackDM(e: SlackMessage): boolean {
+  return e.channel_type === 'im' || (!e.channel_type && e.channel?.startsWith('D'));
+}
+
 export function startsSlackTask(e: SlackMessage): boolean {
-  return e.type === 'app_mention' || (e.type === 'message' && e.channel_type === 'im' && !e.thread_ts);
+  // A DM reply can arrive after timeout or before we ever saw the root.
+  return e.type === 'app_mention' || (e.type === 'message' && isSlackDM(e));
 }
 
 export function accepts(t: SlackTrigger, e: SlackMessage): boolean {
-  return t.enabled && !e.bot_id && !e.subtype && !!e.text && !!e.ts &&
+  const humanMessage = !e.subtype || e.subtype === 'thread_broadcast' || e.subtype === 'file_share';
+  return t.enabled && !e.bot_id && humanMessage && (!!e.text || !!e.files?.length) && !!e.ts &&
     (startsSlackTask(e) || (e.type === 'message' && !!e.thread_ts)) &&
     allowsSlackChannel(t, e.channel) && !!e.user && (!t.users.length || t.users.includes(e.user));
 }
@@ -159,9 +168,9 @@ export class SlackSockets {
           this.connected.delete(profile);
           this.connections.delete(profile);
         });
-        socket.on('slack_event', ({ ack, body }: { ack: () => Promise<void>; body: { event?: SlackMessage } }) => {
+        socket.on('slack_event', ({ ack, body }: { ack: () => Promise<void>; body: { event?: SlackMessage; team_id?: string } }) => {
           void ack().catch(err => fail(profile, err));
-          if (body?.event && this.connections.get(profile) === socket) receive(profile, body.event);
+          if (body?.event && this.connections.get(profile) === socket) receive(profile, { ...body.event, team: body.team_id ?? body.event.team });
         });
         socket.on('error', err => fail(profile, err));
         const connect = async (): Promise<void> => {

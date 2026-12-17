@@ -244,8 +244,10 @@ export function registerBotsHandlers(): void {
       const secrets = ['slackAppToken', 'slackBotToken', 'linearKey'].some(key => key in input);
       const notion = 'notionToken' in input;
       const discord = 'discordBotToken' in input || 'discordAccessToken' in input;
-      if (secrets || notion || discord || input.loop || input.loopAgent === 'codex' || input.triggers?.some(t => t.kind === 'slack' || t.kind === 'linear')) {
+      const custom = 'otherSecrets' in input;
+      if (secrets || notion || discord || custom || input.loop || input.loopAgent === 'codex' || input.triggers?.some(t => t.kind === 'slack' || t.kind === 'linear')) {
         const info = await probeHost(host);
+        if (custom && !info.botFeatures?.otherSecrets) throw new Error(`Update popbot-host on ${host.name} before saving other secrets.`);
         if (discord && !info.botFeatures?.discordTokens) throw new Error(`Update popbot-host on ${host.name} before saving Discord credentials.`);
         if (notion && !info.botFeatures?.notionToken) throw new Error(`Update popbot-host on ${host.name} before saving a Notion token.`);
         if (secrets && !info.botFeatures?.integrationTokens) throw new Error(`Update popbot-host on ${host.name} before saving Slack or Linear credentials.`);

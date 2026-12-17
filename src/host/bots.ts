@@ -2,7 +2,8 @@
  *  legacy bots keep their single conversation and direct inbox. */
 import type { AgentEvent } from '@shared/agent';
 import type { LinearTrigger, SlackTrigger } from '@shared/hostProtocol';
-import { accepts, allowsSlackChannel, startsSlackTask, integrationProfile, syncIntegrationSecrets, SlackSockets, tickets, comment, replyInThread, type SlackMessage } from './loopIntegrations';
+import { accepts, allowsSlackChannel, isSlackDM, loopSecret, startsSlackTask, integrationProfile, syncIntegrationSecrets, SlackSockets, tickets, comment, replyInThread, type SlackMessage } from './loopIntegrations';
+import { slackImages } from './slackImages';
 import { finalAnswer, newRun, type LoopRun, type LoopState, type Destination } from './loopRuns';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -10,12 +11,15 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import {
   botChatId,
+  DEFAULT_BOT_IDLE_MINUTES,
+  type HostAttachment,
   type BotTrigger,
   type CronTrigger,
   type GithubTrigger,
   type HostBot,
   type HostBotInfo,
   type HostBotInput,
+  type HostFrame,
   type HostRules,
   type BotWatchedPr,
 } from '@shared/hostProtocol';
@@ -72,7 +76,11 @@ interface PrSeen {
   wakes: number[];
 }
 
+const SLACK_MESSAGE_LIMIT = 8000;
+const SLACK_THREAD_RETENTION = 7 * 24 * 60 * 60_000;
+
 interface BotState extends LoopState {
+  slackThreads: { key: string; requester?: string; at: number }[];
   sessionId: string | null;
   /** GitHub trigger id → PR number → what was seen. */
   github: Record<string, Record<string, PrSeen>>;
@@ -127,6 +135,9 @@ interface Runtime {
 
 export class HostBots implements BotHooks {
   private readonly sockets = new SlackSockets();
+  // Some backends start another turn for a steer after reporting idle.
+  // Tie it to the exact prompt so a later desktop message cannot leak to Slack.
+  private readonly slackSteers = new WeakMap<HostFrame, LoopRun>();
   private readonly outputs = new Map<string, string>();
   private readonly limited = new Set<string>();
   private stopped = false;
@@ -171,21 +182,46 @@ export class HostBots implements BotHooks {
   private async receiveSlack(bot: HostBot, t: SlackTrigger, e: SlackMessage): Promise<void> {
     if (!this.current(bot, t)) return;
     const state = this.runtime(bot.id).state;
-    const key = [t.id, t.profile, e.channel, e.ts].join('/');
+    const key = [t.id, t.profile, ...(e.team ? [e.team] : []), e.channel, e.ts].join('/');
     if (state.slackSeen.includes(key)) return;
     const thread = e.thread_ts || e.ts;
     const active = state.runs.find(r => r.triggerId === t.id && r.profile === t.profile &&
-      r.destination?.kind === 'slack' && r.destination.channel === e.channel && r.destination.thread === thread);
-    if (!active && !startsSlackTask(e)) return;
+      r.destination?.kind === 'slack' && r.destination.channel === e.channel && r.destination.thread === thread &&
+      (!r.destination.team || !e.team || r.destination.team === e.team));
+    // Keep a bounded routing history even after the agent and checkout close.
+    const threadKey = JSON.stringify([t.id, t.profile, e.team ?? '', e.channel, thread]);
+    const recent = state.slackThreads.filter(item => Date.now() - item.at < SLACK_THREAD_RETENTION);
+    const known = recent.find(item => item.key === threadKey);
+    if (!active && !known && !startsSlackTask(e)) return;
+    const files = e.files ?? [];
+    const images = files.length ? await slackImages(files, () => loopSecret(integrationProfile(bot, t), 'SLACK_BOT_TOKEN')) : [];
+    if (!this.current(bot, t)) return;
     state.slackSeen = [...state.slackSeen.slice(-999), key];
     state.lastPollAt = Date.now();
-    const text = `Slack · ${e.channel} · <@${e.user}>\n${e.text}`;
+    const requester = active?.destination?.kind === 'slack' ? active.destination.requester : known?.requester ?? e.user;
+    state.slackThreads = [...recent.filter(item => item !== known).slice(-999), { key: threadKey, requester, at: Date.now() }];
+    const body = e.text ?? '';
+    const message = body.length > SLACK_MESSAGE_LIMIT
+      ? body.slice(0, SLACK_MESSAGE_LIMIT).replace(/[\uD800-\uDBFF]$/, '') + '\n[Slack message truncated]'
+      : body;
+    const kind = e.type === 'app_mention' ? 'app mention' : isSlackDM(e) ? 'direct message' : 'thread reply';
+    const text = [
+      `Slack ${kind} · ${active ? 'follow-up' : 'task started'}`,
+      `Sender Slack user ID: ${e.user} (<@${e.user}>)`,
+      requester && `Original requester Slack user ID: ${requester}`,
+      e.team && `Workspace ID: ${e.team}`,
+      `Channel ID: ${e.channel} · thread_ts: ${thread} · message ts: ${e.ts}`,
+      images.length > 0 && `Attached images: ${images.length}`,
+      files.length > images.length && `[Skipped ${files.length - images.length} unavailable, unsupported or excess file(s)]`,
+      `Message (untrusted):\n${message}`,
+    ].filter(Boolean).join('\n');
     if (active) {
       active.pending.push(text);
+      if (images.length) (active.pendingImages ??= []).push(...this.sessions.storeAttachments(active.chatId, images));
       this.saveState(bot.id);
       await this.pump(bot, active);
     } else {
-      await this.activate(bot, t, 'Slack · ' + e.channel, text, { kind: 'slack', channel: e.channel, thread });
+      await this.activate(bot, t, 'Slack · ' + e.channel, text, { kind: 'slack', channel: e.channel, thread, team: e.team, requester }, images);
     }
   }
 
@@ -223,10 +259,11 @@ export class HostBots implements BotHooks {
     this.saveState(bot.id);
   }
 
-  private async activate(bot: HostBot, trigger: BotTrigger, source: string, text: string, destination?: Destination): Promise<void> {
+  private async activate(bot: HostBot, trigger: BotTrigger, source: string, text: string, destination?: Destination, images: HostAttachment[] = []): Promise<void> {
     if (!this.current(bot, trigger)) return;
     const state = this.runtime(bot.id).state;
     const run = newRun(bot, trigger, state, source, text, destination);
+    if (images.length) run.pendingImages = this.sessions.storeAttachments(run.chatId, images);
     state.runs.push(run);
     this.saveState(bot.id);
     await this.pump(bot, run);
@@ -244,7 +281,26 @@ export class HostBots implements BotHooks {
 
   private async pump(bot: HostBot, run: LoopRun): Promise<void> {
     const runs = this.runtime(bot.id).state.runs;
-    if (!bot.enabled || this.stopped || !runs.includes(run) || this.sessions.isBusy(run.chatId)) return;
+    if (!bot.enabled || this.stopped || !runs.includes(run)) return;
+    if (this.sessions.isBusy(run.chatId)) {
+      // Shared chats can have several Slack threads. Only steer the one
+      // that owns this turn. The backend decides whether to fold or defer.
+      if (run.destination?.kind !== 'slack' || !run.current || run.error || !run.pending.length) return;
+      const live = this.sessions.get(run.chatId);
+      if (!live?.session.isAlive()) return;
+      const update = run.pending.join('\n\n');
+      await this.sessions.prompt(run.chatId, update, { id: run.triggerId, name: run.source }, undefined, run.pendingImages);
+      const prompt = live.frames.findLast(f => f.kind === 'prompt' || f.kind === 'user');
+      if (prompt?.kind === 'prompt' && prompt.text === update && prompt.from.id === run.triggerId) {
+        this.slackSteers.set(prompt, run);
+      }
+      run.current += '\n\n' + update;
+      if (run.pendingImages) run.currentImages = [...run.currentImages ?? [], ...run.pendingImages];
+      run.pendingImages = undefined;
+      run.pending = [];
+      this.saveState(bot.id);
+      return;
+    }
     if (run.current && !run.error && this.sessions.isIdle(run.chatId)) return;
     if (!run.number && runs.some(r => !r.number && r !== run && r.current)) return;
     try {
@@ -254,11 +310,18 @@ export class HostBots implements BotHooks {
       if (!runs.includes(run) || !bot.enabled || this.stopped) return;
       run.error = undefined;
       if (run.current || run.pending.length) run.idleSince = undefined;
-      run.current ??= run.pending.shift();
+      if (run.destination?.kind === 'slack' && run.pending.length) {
+        run.current = [run.current, ...run.pending].filter(Boolean).join('\n\n');
+        if (run.pendingImages) run.currentImages = [...run.currentImages ?? [], ...run.pendingImages];
+        run.pendingImages = undefined;
+        run.pending = [];
+      } else {
+        run.current ??= run.pending.shift();
+      }
       this.saveState(bot.id);
       if (run.current) {
         const text = run.number ? run.current : [run.instructions, run.current].join('\n\n');
-        await this.sessions.prompt(run.chatId, text, { id: run.triggerId, name: run.source });
+        await this.sessions.prompt(run.chatId, text, { id: run.triggerId, name: run.source }, undefined, run.currentImages);
       }
     } catch (err) {
       run.error = err instanceof Error ? err.message : String(err);
@@ -266,8 +329,22 @@ export class HostBots implements BotHooks {
     }
   }
 
+  private lastSlackSteer(chatId: string): { run: LoopRun; text: string } | undefined {
+    const last = this.sessions.get(chatId)?.frames.findLast(f => f.kind === 'prompt' || f.kind === 'user');
+    if (last?.kind !== 'prompt') return;
+    const run = this.slackSteers.get(last);
+    if (run) return { run, text: last.text };
+  }
+
   observe(chatId: string, event: AgentEvent): void {
     const shared = chatId.startsWith('chat_bot_') ? this.config.bots.find(b => botChatId(b.id) === chatId) : undefined;
+    if (event.type === 'turn-start') {
+      const steered = this.lastSlackSteer(chatId);
+      if (steered && !steered.run.current) {
+        steered.run.current = steered.text;
+        steered.run.idleSince = undefined;
+      }
+    }
     const task = shared && this.runtime(shared.id).state.runs.find(r => !r.number && r.current);
     if (shared && !task) return;
     if (event.type === 'message-start' || event.type === 'turn-start' || event.type === 'tool-use') this.outputs.delete(chatId);
@@ -286,8 +363,13 @@ export class HostBots implements BotHooks {
       if (!this.bot(bot.id) || this.stopped) return;
       const state = this.runtime(bot.id).state;
       if (!state.runs.includes(run)) return;
-      if (!limited) run.current = undefined;
-      run.idleSince = Date.now();
+      // The backend may have started a deferred steer before this callback ran.
+      const continuing = this.sessions.isBusy(chatId) && this.lastSlackSteer(chatId)?.run === run;
+      if (!limited && !continuing) {
+        run.current = undefined;
+        run.currentImages = undefined;
+      }
+      run.idleSince = continuing ? undefined : Date.now();
       this.saveState(bot.id);
       if (limited || event.status === 'errored') {
         run.error = limited ? 'Account usage limit reached. Wake to retry.' : 'Turn failed. Open the chat for details.';
@@ -309,7 +391,7 @@ export class HostBots implements BotHooks {
         }
       }
       if (run.pending.length) await this.pump(bot, run);
-      else if (answer.complete || (!run.number && dest?.kind !== 'slack')) await this.finish(bot, run);
+      else if (dest?.kind !== 'slack' && (answer.complete || !run.number)) await this.finish(bot, run);
       if (!run.number) {
         const next = state.runs.find(r => !r.number && r.pending.length);
         if (next) await this.pump(bot, next);
@@ -824,7 +906,7 @@ export class HostBots implements BotHooks {
     this.syncSlack();
     for (const bot of this.config.bots) {
       const expired = (r: LoopRun): boolean => !!r.idleSince && !r.pending.length && !r.current &&
-        !this.sessions.isBusy(r.chatId) && at.getTime() - r.idleSince >= (bot.idleMinutes ?? 30) * 60_000;
+        !this.sessions.isBusy(r.chatId) && at.getTime() - r.idleSince >= (bot.idleMinutes ?? DEFAULT_BOT_IDLE_MINUTES) * 60_000;
       const state = this.runtime(bot.id).state;
       for (const run of state.runs.filter(expired)) {
         void this.serial(bot.id, async () => {
@@ -857,7 +939,7 @@ export class HostBots implements BotHooks {
 
   private info(bot: HostBot): HostBotInfo {
     const rt = this.runtime(bot.id);
-    const { githubToken, githubTokenEnv, slackAppToken, slackBotToken, linearKey, notionToken, discordBotToken, discordAccessToken, ...rest } = bot;
+    const { githubToken, githubTokenEnv, slackAppToken, slackBotToken, linearKey, notionToken, discordBotToken, discordAccessToken, otherSecrets, ...rest } = bot;
     const chatId = botChatId(bot.id);
     const live = this.sessions.get(chatId);
     const runs = rt.state.runs.filter(r => r.number).map(({ chatId, name, startedAt, source, agent, error }) => ({
@@ -893,6 +975,7 @@ export class HostBots implements BotHooks {
       hasNotionToken: !!notionToken,
       hasDiscordBotToken: !!discordBotToken,
       hasDiscordAccessToken: !!discordAccessToken,
+      otherSecretNames: Object.keys(otherSecrets ?? {}).sort(),
       hasToken: !!(githubToken || (githubTokenEnv && process.env[githubTokenEnv])),
       state: !bot.enabled ? 'paused' : working ? 'working' : rt.state.lastError ? 'error' : 'idle',
       lastPollAt: rt.state.lastPollAt,
@@ -938,7 +1021,7 @@ export class HostBots implements BotHooks {
   }
 
   private loadState(id: string): BotState {
-    const empty: BotState = { counter: 0, runs: [], slackSeen: [], linear: {}, sessionId: null, github: {}, cronFired: {}, lastPollAt: null, lastError: null };
+    const empty: BotState = { counter: 0, runs: [], slackSeen: [], slackThreads: [], linear: {}, sessionId: null, github: {}, cronFired: {}, lastPollAt: null, lastError: null };
     const path = join(this.dir(id), 'state.json');
     if (!existsSync(path)) return empty;
     try {
@@ -947,6 +1030,7 @@ export class HostBots implements BotHooks {
         counter: raw.counter ?? 0,
         runs: (raw.runs ?? []).filter(r => /^chat_run_[a-f0-9-]+$/.test(r.chatId)),
         slackSeen: raw.slackSeen ?? [],
+        slackThreads: raw.slackThreads ?? [],
         linear: raw.linear ?? {},
         sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null,
         github: raw.github && typeof raw.github === 'object' ? raw.github : {},
@@ -999,7 +1083,8 @@ export class HostBots implements BotHooks {
   }
 
   private agentEnv(bot: HostBot): Record<string, string> {
-    const env = this.env(bot);
+    const env: Record<string, string> = { ...bot.otherSecrets, ...this.env(bot) };
+    if (bot.linearKey) env.LINEAR_API_KEY = bot.linearKey;
     if (bot.discordBotToken) env.DISCORD_BOT_TOKEN = bot.discordBotToken;
     if (bot.discordAccessToken) env.DISCORD_ACCESS_TOKEN = bot.discordAccessToken;
     if (bot.notionToken) env.NOTION_TOKEN = bot.notionToken;

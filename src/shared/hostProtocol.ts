@@ -113,7 +113,7 @@ export type HostAccounts = Record<'claude' | 'codex', {
 }>;
 
 export interface HostInfo {
-  botFeatures?: { loops: boolean; integrationTokens: boolean; notionToken?: boolean; discordTokens?: boolean };
+  botFeatures?: { loops: boolean; integrationTokens: boolean; notionToken?: boolean; discordTokens?: boolean; otherSecrets?: boolean };
   accounts?: HostAccounts;
   protocol: number;
   name: string;
@@ -146,6 +146,7 @@ export interface HostBot {
   notionToken?: string | null;
   discordBotToken?: string | null;
   discordAccessToken?: string | null;
+  otherSecrets?: Record<string, string>;
   /** Each trigger activation owns a separate numbered chat. */
   loop?: boolean;
   idleMinutes?: number;
@@ -252,12 +253,14 @@ export interface CronTrigger {
   message: string;
 }
 
+export const DEFAULT_BOT_IDLE_MINUTES = 240;
 export const DEFAULT_GITHUB_POLL_SECONDS = 30;
 export const MIN_GITHUB_POLL_SECONDS = 15;
 
 /** A bot as a desktop sees it: its config without secrets, its chat,
  *  and what it is doing. */
-export interface HostBotInfo extends Omit<HostBot, 'githubToken' | 'githubTokenEnv' | 'slackAppToken' | 'slackBotToken' | 'linearKey' | 'notionToken' | 'discordBotToken' | 'discordAccessToken'> {
+export interface HostBotInfo extends Omit<HostBot, 'githubToken' | 'githubTokenEnv' | 'slackAppToken' | 'slackBotToken' | 'linearKey' | 'notionToken' | 'discordBotToken' | 'discordAccessToken' | 'otherSecrets'> {
+  otherSecretNames?: string[];
   hasSlackAppToken?: boolean;
   hasSlackBotToken?: boolean;
   hasLinearKey?: boolean;
@@ -298,7 +301,11 @@ export interface BotWatchedPr {
 
 /** A bot to make or change, from a desktop. `githubToken` absent keeps
  *  the stored one; an empty string clears it. */
-export type HostBotInput = Partial<Omit<HostBot, 'id'>> & { name: string };
+export type HostBotInput = Partial<Omit<HostBot, 'id' | 'otherSecrets'>> & {
+  name: string;
+  /** Only changed entries are sent. A null value removes one key. */
+  otherSecrets?: Record<string, string | null>;
+};
 
 /** A file on a machine, as a transfer sees it (src/main/transfer/). */
 export interface FileStat {

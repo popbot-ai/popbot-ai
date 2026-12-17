@@ -6610,6 +6610,10 @@ textarea.input.bot-form-prompt {
 .bot-integration-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0 12px 122px; }
 .bot-form .field > label.loop-check { width: auto; flex: 1; text-transform: none; letter-spacing: normal; }
 .bot-form .bot-run-mode { grid-template-columns: 110px 1fr 110px; }
+textarea.input.bot-secrets { min-height: 76px; }
+textarea.bot-secrets[data-masked="true"] { -webkit-text-security: disc; }
+.bot-secret-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
+.bot-secret-row code { font: 12px var(--font-mono); overflow-wrap: anywhere; }
 .bot-form .bot-credential:has(button) { grid-template-columns: 110px 1fr auto; }
 .loop-check { display: flex; gap: 8px; align-items: center; padding: 5px 0; color: var(--fg-1); font-size: 12px; cursor: pointer; }
 .loop-check input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--acc); }

@@ -392,13 +392,13 @@ export class HostSessions {
    *  or another chat on the host. Recorded in the log first, so a desktop
    *  shows it as the turn it is. `forAgent` is what the agent is sent,
    *  when it differs from what the chat shows (a sender's attribution). */
-  async prompt(chatId: string, text: string, from: { id: string; name: string; waiting?: boolean; summary?: string; agentName?: string }, forAgent?: string): Promise<void> {
+  async prompt(chatId: string, text: string, from: { id: string; name: string; waiting?: boolean; summary?: string; agentName?: string }, forAgent?: string, attachments: PickedAttachment[] = []): Promise<void> {
     const live = this.must(chatId);
     this.push(chatId, { kind: 'prompt', text, from });
     live.busy = true;
     live.lastAsk = text;
     this.roster.touch(chatId);
-    await live.session.sendUser(forAgent ?? text, []);
+    await live.session.sendUser(forAgent ?? text, attachments);
   }
 
   async send(chatId: string, body: HostSendBody): Promise<void> {
@@ -625,7 +625,7 @@ export class HostSessions {
   }
 
   /** Attachments arrive as bytes; the backends want paths. */
-  private storeAttachments(chatId: string, incoming: HostSendBody['attachments'] & object): PickedAttachment[] {
+  storeAttachments(chatId: string, incoming: NonNullable<HostSendBody['attachments']>): PickedAttachment[] {
     if (!incoming || incoming.length === 0) return [];
     const dir = join(this.config.workspacesDir, 'attachments', chatId);
     mkdirSync(dir, { recursive: true });
