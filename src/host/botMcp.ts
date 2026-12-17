@@ -62,6 +62,17 @@ function register(server: McpServer, bots: HostBots, caller: string): void {
       text: z.string().min(1),
     },
   }, async ({ replyId, text: body }) => text(await bots.replyToChat(caller, replyId, body)));
+
+  server.registerTool('post_to_slack', {
+    title: 'Post to Slack',
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    description: 'Post a message to a Slack channel as you, through your Slack trigger: for work no Slack message asked for, such as a scheduled report. Replies to a Slack message that woke you are sent for you; do not repeat them here. Uses Slack mrkdwn. Returns the channel id and the message ts on success; anything else means it was not posted.',
+    inputSchema: {
+      channel: z.string().min(1).describe('The channel id (C…), or a public channel\'s name such as eng-frontend'),
+      text: z.string().min(1),
+      thread_ts: z.string().optional().describe('Post as a reply in this thread instead'),
+    },
+  }, async ({ channel, text: body, thread_ts }) => text(await bots.postSlack(caller, channel, body, thread_ts)));
 }
 
 export async function startBotMcp(bots: HostBots, version: string): Promise<BotMcpServer> {

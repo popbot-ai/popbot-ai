@@ -197,7 +197,14 @@ export class SlackSockets {
 }
 
 export async function replyInThread(profile: string, channel: string, thread: string, text: string): Promise<void> {
+  await postToSlack(profile, channel, text, thread);
+}
+
+/** Post as the bot to a channel (an id, or a public channel's name), in a
+ *  thread when one is given. Returns where the message landed. */
+export async function postToSlack(profile: string, channel: string, text: string, thread?: string): Promise<{ channel: string; ts: string }> {
   const api = new WebClient(loopSecret(profile, 'SLACK_BOT_TOKEN'));
-  const result = await api.chat.postMessage({ channel, thread_ts: thread, text, unfurl_links: false, unfurl_media: false });
-  if (!result.ok) throw new Error(result.error ?? 'Slack post failed');
+  const result = await api.chat.postMessage({ channel, ...(thread ? { thread_ts: thread } : {}), text, unfurl_links: false, unfurl_media: false });
+  if (!result.ok || !result.ts) throw new Error(result.error ?? 'Slack post failed');
+  return { channel: result.channel ?? channel, ts: result.ts };
 }
