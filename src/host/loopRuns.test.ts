@@ -194,6 +194,28 @@ describe('trigger chats', () => {
     expect(finalAnswer('*****TASK COMPLETE*****\nstill working').complete).toBe(false);
   });
 
+  it.each([
+    ['notionToken', 'hasNotionToken', 'NOTION_TOKEN'],
+    ['discordBotToken', 'hasDiscordBotToken', 'DISCORD_BOT_TOKEN'],
+    ['discordAccessToken', 'hasDiscordAccessToken', 'DISCORD_ACCESS_TOKEN'],
+  ] as const)('passes %s only to its bot and hides it from the desktop', async (key, flag, variable) => {
+    const { runs } = host();
+    const saved = bots.save(null, { name: 'Scout', loop: true, [key]: ' test-private ',
+      triggers: [{ kind: 'cron', schedule: '0 9 * * *', id: 'check', message: 'Check notes' }] });
+    expect(saved[flag]).toBe(true);
+    expect(saved).not.toHaveProperty(key);
+    bots.save(saved.id, { name: 'Scout renamed' });
+    expect(JSON.stringify(bots.list())).not.toContain('test-private');
+    bots['runCron'](new Date(2026, 8, 8, 9));
+    await vi.waitFor(() => expect(prompts.size).toBe(1));
+    expect(agents.get(runs()[0].chatId)?.env?.[variable]).toBe('test-private');
+    const other = bots.save(null, { name: 'Helper', enabled: false });
+    expect(bots.spawnFor(botChatId(other.id))?.env).not.toHaveProperty(variable);
+    expect(bots.spawnFor(botChatId(saved.id))?.env[variable]).toBe('test-private');
+    expect(bots.save(saved.id, { name: 'Scout', [key]: null })[flag]).toBe(false);
+    expect(bots.spawnFor(botChatId(saved.id))?.env).not.toHaveProperty(variable);
+  });
+
   it('uses per-bot Slack and Linear credentials without exposing them in bot listings', async () => {
     const { config } = host();
     const { integrationProfile, loopSecret } = await import('./loopIntegrations');

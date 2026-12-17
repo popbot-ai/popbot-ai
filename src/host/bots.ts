@@ -585,7 +585,7 @@ export class HostBots implements BotHooks {
         agent: run.agent,
         cwd: () => this.checkout({ ...bot, repoId: run.repoId }, chatId),
         sessionId: run.sessionId, claudeModel: bot.claudeModel, claudeReasoningEffort: bot.claudeReasoningEffort,
-        env: this.env(bot), appendSystemPrompt: run.instructions,
+        env: this.agentEnv(bot), appendSystemPrompt: run.instructions,
         mcpServers: this.mcpUrlFor ? { bots: { type: 'http', url: this.mcpUrlFor(bot.id) } } : {},
         rules: BOT_RULES, logPath: this.logPathFor(chatId)!, logCap: BOT_LOG_CAP,
         onSessionId: id => { run.sessionId = id; this.saveState(bot.id); },
@@ -600,7 +600,7 @@ export class HostBots implements BotHooks {
       sessionId: rt.state.sessionId,
       claudeModel: bot.claudeModel,
       claudeReasoningEffort: bot.claudeReasoningEffort,
-      env: this.env(bot),
+      env: this.agentEnv(bot),
       appendSystemPrompt: charter(bot, this.config.name),
       mcpServers: this.mcpUrlFor ? { bots: { type: 'http', url: this.mcpUrlFor(bot.id) } } : {},
       rules: BOT_RULES,
@@ -857,7 +857,7 @@ export class HostBots implements BotHooks {
 
   private info(bot: HostBot): HostBotInfo {
     const rt = this.runtime(bot.id);
-    const { githubToken, githubTokenEnv, slackAppToken, slackBotToken, linearKey, ...rest } = bot;
+    const { githubToken, githubTokenEnv, slackAppToken, slackBotToken, linearKey, notionToken, discordBotToken, discordAccessToken, ...rest } = bot;
     const chatId = botChatId(bot.id);
     const live = this.sessions.get(chatId);
     const runs = rt.state.runs.filter(r => r.number).map(({ chatId, name, startedAt, source, agent, error }) => ({
@@ -890,6 +890,9 @@ export class HostBots implements BotHooks {
       hasSlackBotToken: !!slackBotToken,
       hasLinearKey: !!linearKey,
       slackConnected: bot.triggers.flatMap(t => t.kind === 'slack' && t.enabled && bot.enabled && this.sockets.isConnected(integrationProfile(bot, t)) ? [t.id] : []),
+      hasNotionToken: !!notionToken,
+      hasDiscordBotToken: !!discordBotToken,
+      hasDiscordAccessToken: !!discordAccessToken,
       hasToken: !!(githubToken || (githubTokenEnv && process.env[githubTokenEnv])),
       state: !bot.enabled ? 'paused' : working ? 'working' : rt.state.lastError ? 'error' : 'idle',
       lastPollAt: rt.state.lastPollAt,
@@ -993,6 +996,14 @@ export class HostBots implements BotHooks {
     if (!repo) throw new Error(`no repo "${bot.repoId}" on this host`);
     await ensureChatWorktree({ repoPath: repo.path, worktreePath: path, branch: `popbot-bot/${runId || bot.id}`, baseBranch: repo.defaultBase || 'main' });
     return path;
+  }
+
+  private agentEnv(bot: HostBot): Record<string, string> {
+    const env = this.env(bot);
+    if (bot.discordBotToken) env.DISCORD_BOT_TOKEN = bot.discordBotToken;
+    if (bot.discordAccessToken) env.DISCORD_ACCESS_TOKEN = bot.discordAccessToken;
+    if (bot.notionToken) env.NOTION_TOKEN = bot.notionToken;
+    return env;
   }
 
   private token(bot: HostBot): string | null {

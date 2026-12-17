@@ -242,8 +242,12 @@ export function registerBotsHandlers(): void {
       // Old daemons echo unknown fields and silently discard unknown triggers.
       // Check the live daemon before sending any newly supported credentials.
       const secrets = ['slackAppToken', 'slackBotToken', 'linearKey'].some(key => key in input);
-      if (secrets || input.loop || input.loopAgent === 'codex' || input.triggers?.some(t => t.kind === 'slack' || t.kind === 'linear')) {
+      const notion = 'notionToken' in input;
+      const discord = 'discordBotToken' in input || 'discordAccessToken' in input;
+      if (secrets || notion || discord || input.loop || input.loopAgent === 'codex' || input.triggers?.some(t => t.kind === 'slack' || t.kind === 'linear')) {
         const info = await probeHost(host);
+        if (discord && !info.botFeatures?.discordTokens) throw new Error(`Update popbot-host on ${host.name} before saving Discord credentials.`);
+        if (notion && !info.botFeatures?.notionToken) throw new Error(`Update popbot-host on ${host.name} before saving a Notion token.`);
         if (secrets && !info.botFeatures?.integrationTokens) throw new Error(`Update popbot-host on ${host.name} before saving Slack or Linear credentials.`);
         if (!(info.botFeatures?.loops ?? !!info.accounts)) throw new Error(`Update popbot-host on ${host.name} to save loops, Slack or Linear triggers.`);
       }

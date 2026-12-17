@@ -114,7 +114,7 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [githubToken, setGithubToken] = useState('');
   const saves = useRef(Promise.resolve());
-  const [tokens, setTokens] = useState<Partial<Record<'slackAppToken' | 'slackBotToken' | 'linearKey', string>>>({});
+  const [tokens, setTokens] = useState<Partial<Record<'slackAppToken' | 'slackBotToken' | 'linearKey' | 'notionToken' | 'discordBotToken' | 'discordAccessToken', string>>>({});
   const [stored, setStored] = useState(editing?.bot);
   const credential = (key: keyof typeof tokens, label: string, hint: string, saved?: boolean): JSX.Element => (
     <div className="field bot-credential">
@@ -430,7 +430,13 @@ export function BotForm({ hosts, editing, onClose, onSaved }: BotFormProps): JSX
           <div className="bot-integration-actions">
             <button className="btn sm" onClick={() => addTrigger('linear')}>+ Linear ticket trigger</button>
           </div>
-          <div className="bot-form-hint">Credentials are stored in this bot’s host config. Use a trusted host and connection. Leave blank to use host environment profiles.</div>
+          <div className="bot-form-triggers-head"><i className="fa-solid fa-book" /> Notion</div>
+          {credential('notionToken', 'Personal access token', 'Available to the bot as NOTION_TOKEN', stored?.hasNotionToken)}
+          <div className="bot-form-triggers-head"><i className="fa-brands fa-discord" /> Discord</div>
+          {credential('discordBotToken', 'Bot token', 'Available to the bot as DISCORD_BOT_TOKEN', stored?.hasDiscordBotToken)}
+          {credential('discordAccessToken', 'OAuth2 access token', 'Available to the bot as DISCORD_ACCESS_TOKEN', stored?.hasDiscordAccessToken)}
+          <div className="bot-form-hint">Use a Discord bot token or an OAuth2 access token. Never enter a browser session token. Replace expired OAuth2 tokens manually.</div>
+          <div className="bot-form-hint">Credentials are stored in this bot’s host config. Use a trusted host and connection. Slack and Linear can also use host environment profiles.</div>
           <div className="bot-form-triggers-head">Bot messaging</div>
           <div className="field">
             <label>{t('bots.form.talksTo')}</label>

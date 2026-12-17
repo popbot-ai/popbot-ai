@@ -80,7 +80,8 @@ const AVATAR_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_AVATAR_CHARS = 256 * 1024;
 
 const BOT_FIELDS = [
-  'slackAppToken', 'slackBotToken', 'linearKey', 'loop', 'idleMinutes', 'loopAgent', 'id', 'name', 'prompt', 'repoId', 'triggers', 'peers', 'githubLogin', 'githubToken', 'githubTokenEnv',
+  'slackAppToken', 'slackBotToken', 'linearKey', 'notionToken', 'discordBotToken', 'discordAccessToken',
+  'loop', 'idleMinutes', 'loopAgent', 'id', 'name', 'prompt', 'repoId', 'triggers', 'peers', 'githubLogin', 'githubToken', 'githubTokenEnv',
   'gitName', 'email', 'avatar', 'claudeModel', 'claudeReasoningEffort', 'enabled',
 ] as const;
 
@@ -105,6 +106,9 @@ export function normalizeBot(b: Partial<HostBot> & { id: string }): HostBot {
     slackAppToken: str(b.slackAppToken),
     slackBotToken: str(b.slackBotToken),
     linearKey: str(b.linearKey),
+    notionToken: str(b.notionToken),
+    discordBotToken: str(b.discordBotToken),
+    discordAccessToken: str(b.discordAccessToken),
     githubTokenEnv: str(b.githubTokenEnv),
     gitName: str(b.gitName),
     email: str(b.email),

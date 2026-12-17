@@ -113,7 +113,7 @@ export type HostAccounts = Record<'claude' | 'codex', {
 }>;
 
 export interface HostInfo {
-  botFeatures?: { loops: boolean; integrationTokens: boolean };
+  botFeatures?: { loops: boolean; integrationTokens: boolean; notionToken?: boolean; discordTokens?: boolean };
   accounts?: HostAccounts;
   protocol: number;
   name: string;
@@ -143,6 +143,9 @@ export interface HostBot {
   slackAppToken?: string | null;
   slackBotToken?: string | null;
   linearKey?: string | null;
+  notionToken?: string | null;
+  discordBotToken?: string | null;
+  discordAccessToken?: string | null;
   /** Each trigger activation owns a separate numbered chat. */
   loop?: boolean;
   idleMinutes?: number;
@@ -254,10 +257,13 @@ export const MIN_GITHUB_POLL_SECONDS = 15;
 
 /** A bot as a desktop sees it: its config without secrets, its chat,
  *  and what it is doing. */
-export interface HostBotInfo extends Omit<HostBot, 'githubToken' | 'githubTokenEnv' | 'slackAppToken' | 'slackBotToken' | 'linearKey'> {
+export interface HostBotInfo extends Omit<HostBot, 'githubToken' | 'githubTokenEnv' | 'slackAppToken' | 'slackBotToken' | 'linearKey' | 'notionToken' | 'discordBotToken' | 'discordAccessToken'> {
   hasSlackAppToken?: boolean;
   hasSlackBotToken?: boolean;
   hasLinearKey?: boolean;
+  hasNotionToken?: boolean;
+  hasDiscordBotToken?: boolean;
+  hasDiscordAccessToken?: boolean;
   chatId: string;
   runs?: BotRunInfo[];
   slackConnected?: string[];

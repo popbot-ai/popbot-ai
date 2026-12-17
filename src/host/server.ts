@@ -229,7 +229,7 @@ export function createHostServer(opts: {
           claude: { allowed: allowed('claude'), selected: config.accountSelection?.claude ?? 'local', active: activeClaudeAccount()?.label ?? null, choices: available('claude') },
           codex: { allowed: allowed('codex'), selected: config.accountSelection?.codex ?? 'local', active: activeCodexAccount()?.label ?? null, choices: available('codex') },
         },
-        botFeatures: { loops: true, integrationTokens: true },
+        botFeatures: { loops: true, integrationTokens: true, notionToken: true, discordTokens: true },
         bots: bots.list(),
       };
       return json(res, 200, info);
